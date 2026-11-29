@@ -2096,4 +2096,236 @@ test.describe.serial('multiplayer and advanced flows', () => {
 		await hostContext.close();
 		await guestContext.close();
 	});
+
+	test('single-device editor passes the turn on and keeps tokens in place after removals', async ({
+		page
+	}) => {
+		await page.goto('/?e2e=1');
+		await page.getByLabel('Nimi').nth(0).fill('Alpha');
+		await page.getByLabel('Nimi').nth(1).fill('Beta');
+		await page.getByRole('button', { name: 'Lisää pelaaja' }).click();
+		await page.getByLabel('Nimi').nth(2).fill('Gamma');
+		await page.getByRole('button', { name: 'Aloita peli' }).click();
+		await expect(page.locator('.game')).toBeVisible({ timeout: 15_000 });
+
+		await page.evaluate(() => {
+			(window as Window & { __GB_NEXT__?: () => void }).__GB_NEXT__?.();
+		});
+		await expect
+			.poll(async () => (await getExposedState(page)).players.map((player) => player.position), {
+				timeout: syncTimeoutMs
+			})
+			.toEqual([6, 0, 0]);
+
+		const initialState = await getExposedState(page);
+		const [alphaId, betaId, gammaId] = initialState.players.map((player) => player.id!);
+		expect(initialState.currentTurnPlayerId).toBe(betaId);
+
+		const tokenOf = (playerId: string) =>
+			page.locator(`[data-testid="player-token"][data-player-id="${playerId}"]`);
+		const readToken = async (playerId: string) => {
+			const token = tokenOf(playerId);
+			return {
+				left: await token.evaluate((element) => (element as HTMLElement).style.left),
+				bottom: await token.evaluate((element) => (element as HTMLElement).style.bottom),
+				color: await token.evaluate(
+					(element) => (element.firstElementChild as HTMLElement).style.backgroundColor
+				)
+			};
+		};
+		const alphaBefore = await readToken(alphaId);
+		const gammaBefore = await readToken(gammaId);
+
+		// Remove Beta, whose turn it is: the turn must pass to Gamma, not to a missing player.
+		await page.locator('button').filter({ hasText: 'Muokkaa pelaajia' }).last().click();
+		await expect(page.getByRole('dialog')).toBeVisible();
+		await page.getByRole('dialog').getByRole('button', { name: 'Poista' }).nth(1).click();
+		await page.getByRole('button', { name: 'Tallenna' }).click();
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+
+		await expect
+			.poll(
+				async () => {
+					const state = await getExposedState(page);
+					return {
+						players: state.players.map((player) => `${player.name}@${player.position}`),
+						currentTurnPlayerId: state.currentTurnPlayerId
+					};
+				},
+				{ timeout: syncTimeoutMs }
+			)
+			.toEqual({ players: ['Alpha@6', 'Gamma@0'], currentTurnPlayerId: gammaId });
+		await expect(page.getByText('Pelaajan Gamma vuoro!')).toBeVisible();
+		await expect(page.locator('[data-testid="player-token"]')).toHaveCount(2);
+		expect(await readToken(alphaId)).toEqual(alphaBefore);
+		expect(await readToken(gammaId)).toEqual(gammaBefore);
+
+		await page.evaluate(() => {
+			(window as Window & { __GB_NEXT__?: () => void }).__GB_NEXT__?.();
+		});
+		await expect
+			.poll(
+				async () => {
+					const state = await getExposedState(page);
+					return {
+						players: state.players.map((player) => `${player.name}@${player.position}`),
+						currentTurnPlayerId: state.currentTurnPlayerId
+					};
+				},
+				{ timeout: syncTimeoutMs }
+			)
+			.toEqual({ players: ['Alpha@6', 'Gamma@6'], currentTurnPlayerId: alphaId });
+	});
+
+	test('multiplayer removal passes the turn on and the editor shows live positions', async ({
+		browser
+	}) => {
+		const { contexts, pages, hostPage, playerIdsByName } = await startMultiplayerGameWithPlayers(
+			browser,
+			'/?e2e=1',
+			['Anna', 'Bert', 'Cara', 'Dan']
+		);
+		const [, bertPage, caraPage, danPage] = pages;
+
+		await hostPage.evaluate(() => {
+			(window as Window & { __GB_NEXT__?: () => void }).__GB_NEXT__?.();
+		});
+		await expect
+			.poll(async () => (await getExposedState(bertPage)).currentTurnPlayerId, {
+				timeout: syncTimeoutMs
+			})
+			.toBe(playerIdsByName.Bert);
+		await bertPage.evaluate(() => {
+			(window as Window & { __GB_NEXT__?: () => void }).__GB_NEXT__?.();
+		});
+		await expect
+			.poll(async () => (await getExposedState(hostPage)).currentTurnPlayerId, {
+				timeout: syncTimeoutMs
+			})
+			.toBe(playerIdsByName.Cara);
+
+		await hostPage.locator('button').filter({ hasText: 'Muokkaa pelaajia' }).last().click();
+		const hostDialog = hostPage.getByRole('dialog');
+		await expect(hostDialog.locator('li').filter({ hasText: 'Anna' })).toContainText('Ruutu 6');
+		await expect(hostDialog.locator('li').filter({ hasText: 'Bert' })).toContainText('Ruutu 6');
+		await expect(hostDialog.locator('li').filter({ hasText: 'Dan' })).toContainText('Ruutu 0');
+
+		// Remove Cara while it is her turn: Dan plays next, not Anna.
+		await hostDialog
+			.locator('li')
+			.filter({ hasText: 'Cara' })
+			.getByRole('button', { name: 'Poista' })
+			.click();
+		await expect(hostDialog.locator('li')).toHaveCount(3);
+		await hostPage.keyboard.press('Escape');
+
+		for (const page of [hostPage, bertPage, danPage]) {
+			await expect
+				.poll(
+					async () => {
+						const state = await getExposedState(page);
+						return {
+							players: state.players.map((player) => `${player.name}@${player.position}`),
+							currentTurnPlayerId: state.currentTurnPlayerId
+						};
+					},
+					{ timeout: syncTimeoutMs }
+				)
+				.toEqual({
+					players: ['Anna@6', 'Bert@6', 'Dan@0'],
+					currentTurnPlayerId: playerIdsByName.Dan
+				});
+		}
+		await expect(caraPage.locator('.game')).toHaveCount(0);
+		await expect(danPage.locator('[data-testid="player-token"]')).toHaveCount(3);
+
+		await danPage.evaluate(() => {
+			(window as Window & { __GB_NEXT__?: () => void }).__GB_NEXT__?.();
+		});
+		await expect
+			.poll(
+				async () => {
+					const state = await getExposedState(hostPage);
+					return {
+						players: state.players.map((player) => `${player.name}@${player.position}`),
+						currentTurnPlayerId: state.currentTurnPlayerId
+					};
+				},
+				{ timeout: syncTimeoutMs }
+			)
+			.toEqual({
+				players: ['Anna@6', 'Bert@6', 'Dan@6'],
+				currentTurnPlayerId: playerIdsByName.Anna
+			});
+
+		await Promise.all(contexts.map((context) => context.close()));
+	});
+
+	test('a delayed state update does not undo a removal or a late join', async ({ browser }) => {
+		const { contexts, pages, hostPage, code, playerIdsByName } =
+			await startMultiplayerGameWithPlayers(browser, '/?e2e=1', ['Anna', 'Bert', 'Cara']);
+		const [, bertPage] = pages;
+
+		await hostPage.evaluate(() => {
+			(window as Window & { __GB_NEXT__?: () => void }).__GB_NEXT__?.();
+		});
+		await expect
+			.poll(async () => (await getExposedState(bertPage)).currentTurnPlayerId, {
+				timeout: syncTimeoutMs
+			})
+			.toBe(playerIdsByName.Bert);
+
+		// Hold back Bert's socket messages so his turn reaches the server only after the host
+		// has removed Cara and a new player has joined.
+		await bertPage.evaluate(() => {
+			const send = WebSocket.prototype.send;
+			WebSocket.prototype.send = function (data) {
+				window.setTimeout(() => send.call(this, data), 1500);
+			};
+		});
+		await bertPage.evaluate(() => {
+			(window as Window & { __GB_NEXT__?: () => void }).__GB_NEXT__?.();
+		});
+
+		const removeResponse = await fetch(`${backendBaseUrl}/api/lobbies/${code}/player/remove`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ actorId: playerIdsByName.Anna, targetPlayerId: playerIdsByName.Cara })
+		});
+		expect(removeResponse.ok).toBe(true);
+		const joinResponse = await fetch(`${backendBaseUrl}/api/lobbies/${code}/join`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ name: 'Eve', image: 'default' })
+		});
+		expect(joinResponse.ok).toBe(true);
+		const { playerId: eveId } = (await joinResponse.json()) as { playerId: string };
+
+		for (const page of [hostPage, bertPage]) {
+			await expect
+				.poll(
+					async () => {
+						const state = await getExposedState(page);
+						return {
+							players: state.players.map((player) => `${player.name}@${player.position}`),
+							currentTurnPlayerId: state.currentTurnPlayerId
+						};
+					},
+					{ timeout: syncTimeoutMs }
+				)
+				.toEqual({ players: ['Anna@6', 'Bert@6', 'Eve@3'], currentTurnPlayerId: eveId });
+		}
+
+		const lobbyResponse = await fetch(`${backendBaseUrl}/api/lobbies/${code}`);
+		const { lobby } = (await lobbyResponse.json()) as {
+			lobby: { players: { name: string; position: number }[] };
+		};
+		expect(lobby.players.map((player) => `${player.name}@${player.position}`)).toEqual([
+			'Anna@6',
+			'Bert@6',
+			'Eve@3'
+		]);
+
+		await Promise.all(contexts.map((context) => context.close()));
+	});
 });

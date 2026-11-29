@@ -15,8 +15,11 @@ pnpm install
 ## Development Server
 
 ```bash
-pnpm run dev
+pnpm --dir backend run dev   # multiplayer backend on http://localhost:3001
+pnpm run dev                 # frontend on http://localhost:5173
 ```
+
+The dev server uses the local backend: `src/lib/multiplayer/backendUrl.ts` returns the page's own origin in dev, and `vite.config.ts` proxies `/api` and `/socket.io` to `DEV_BACKEND_URL` (default `http://localhost:3001`). Start the backend before testing multiplayer. `VITE_PUBLIC_BACKEND_URL` overrides this and is what production builds and e2e tests use; without it, builds use `https://api.blackout.beer`.
 
 ## Practices
 

@@ -31,6 +31,7 @@
 	import { getActiveTileView } from './tiles/activeTile';
 	import type { ActiveTileTrigger } from './tiles/tileVariant';
 	import { m } from '$lib/paraglide/messages';
+	import { withPlayers } from '$lib/playerList';
 
 	const colors = ['#3559e8', '#d8de23', '#12e627', '#db1229'];
 	const urlSearchParams =
@@ -53,14 +54,26 @@
 	const xRandomPlacement = 6;
 	const yRandomPlacement = 6;
 
-	const oldPositions = Array($gameState.players.length ?? 0).fill(-1);
-	const oldCoordinates: [number, number][] = Array($gameState.players.length ?? 0).fill([
-		Number.NEGATIVE_INFINITY,
-		Number.NEGATIVE_INFINITY
-	]);
-	let coordinates = derived(gameState, ($gameState) =>
-		$gameState.players.map((player, index) => calculatePosition(player.position, index))
-	);
+	type Token = { position: number; coordinates: [number, number]; colorIndex: number };
+	// Tokens are tracked by player id, not list index, so editing the player list (removing,
+	// adding or reordering players) does not move or recolor the remaining players' tokens.
+	const tokenCache = new Map<string, Token>();
+	let tokens = derived(gameState, ($gameState) => {
+		const ids = new Set($gameState.players.map((player) => player.id));
+		for (const id of tokenCache.keys()) {
+			if (!ids.has(id)) tokenCache.delete(id);
+		}
+		for (const player of $gameState.players) {
+			const cached = tokenCache.get(player.id);
+			if (cached && cached.position === player.position) continue;
+			tokenCache.set(player.id, {
+				position: player.position,
+				coordinates: calculatePosition(player.position, player.id),
+				colorIndex: cached?.colorIndex ?? nextFreeColorIndex()
+			});
+		}
+		return new Map(tokenCache);
+	});
 	let overlayButtonText: string | null = $state(null);
 	let overlayButtonSessionId: number | null = $state(null);
 	let currentTile = $derived(
@@ -89,35 +102,34 @@
 		$gameState.players.findIndex((p) => p.id === $gameState.currentTurnPlayerId)
 	);
 
-	function calculateRandom(x: number, y: number, playerIndex: number): [number, number] {
+	function nextFreeColorIndex(): number {
+		const used = new Set([...tokenCache.values()].map((token) => token.colorIndex));
+		let index = 0;
+		while (used.has(index)) index++;
+		return index;
+	}
+
+	function calculateRandom(x: number, y: number, playerId: string): [number, number] {
 		let boardX = x * xTileSize;
 		let boardY = y * yTileSize;
 		const maxAttempts = 25;
 		for (let attempt = 0; attempt < maxAttempts; attempt++) {
 			let candidateX = boardX + xRandomPlacement * Math.random();
 			let candidateY = boardY + yRandomPlacement * Math.random();
-			if (
-				!oldCoordinates.find(
-					(val, i) =>
-						i != playerIndex &&
-						Math.sqrt(Math.pow(val[0] - candidateX, 2) + Math.pow(val[1] - candidateY, 2)) <
-							minDistance
-				)
-			) {
-				const result: [number, number] = [candidateX, candidateY];
-				oldCoordinates[playerIndex] = result;
-				return result;
+			const tooClose = [...tokenCache].some(
+				([id, token]) =>
+					id !== playerId &&
+					Math.hypot(token.coordinates[0] - candidateX, token.coordinates[1] - candidateY) <
+						minDistance
+			);
+			if (!tooClose) {
+				return [candidateX, candidateY];
 			}
 		}
-		let fallbackX = boardX + xRandomPlacement * Math.random();
-		let fallbackY = boardY + yRandomPlacement * Math.random();
-		const fallback: [number, number] = [fallbackX, fallbackY];
-		oldCoordinates[playerIndex] = fallback;
-		return fallback;
+		return [boardX + xRandomPlacement * Math.random(), boardY + yRandomPlacement * Math.random()];
 	}
 
-	function calculatePosition(pos: number, index: number): [number, number] {
-		if (pos === oldPositions[index]) return oldCoordinates[index];
+	function calculatePosition(pos: number, playerId: string): [number, number] {
 		const y =
 			Math.min(7, pos) -
 			(pos > 14 ? Math.min(21, pos) - 14 : 0) +
@@ -132,8 +144,7 @@
 			(pos > 43 ? Math.min(47, pos) - 43 : 0) +
 			(pos > 51 ? Math.min(54, pos) - 51 : 0) -
 			(pos > 54 ? 2 : 0);
-		oldPositions[index] = pos;
-		return calculateRandom(x, y, index);
+		return calculateRandom(x, y, playerId);
 	}
 
 	function hasPlayerWon(index: number): boolean {
@@ -433,24 +444,27 @@
 		role="button"
 		tabindex="-1"
 	>
-		{#each { length: $gameState.players.length } as _, i}
+		{#each $gameState.players as player, i (player.id)}
+			{@const token = $tokens.get(player.id)}
 			<div
+				data-testid="player-token"
+				data-player-id={player.id}
 				style="
-				left: {leftBorderSize + $coordinates[i][0]}%;
-				bottom: {topBorderSize + $coordinates[i][1]}%;
-				height: {$gameState.players[i].image === 'default' ? playerSize : imagePlayerSize}%;
+				left: {leftBorderSize + (token?.coordinates[0] ?? 0)}%;
+				bottom: {topBorderSize + (token?.coordinates[1] ?? 0)}%;
+				height: {player.image === 'default' ? playerSize : imagePlayerSize}%;
 				aspect-ratio: 1/1;
 				"
 				class="transition-[bottom, left] absolute flex aspect-square items-center justify-center duration-500 ease-in-out"
 			>
-				{#if $gameState.players[i].image === 'default'}
+				{#if player.image === 'default'}
 					<div
 						class="aspect-square h-full w-full rounded-xl border-2 border-solid border-black"
-						style="background-color: {colors[i % colors.length]}"
+						style="background-color: {colors[(token?.colorIndex ?? i) % colors.length]}"
 					></div>
 				{:else}
 					<img
-						src={playerImages[$gameState.players[i].image]}
+						src={playerImages[player.image]}
 						alt={m.game_player_alt({ number: i + 1 })}
 						class="absolute aspect-square drop-shadow-2xl"
 					/>
@@ -570,7 +584,7 @@
 			inviteCode={$multiplayerStore.lobby?.code ?? null}
 			disabled={shouldShowReconnectOverlay}
 			onSubmit={(players) => {
-				gameState.update((state) => ({ ...state, players }));
+				gameState.update((state) => withPlayers(state, players));
 			}}
 		/>
 	</div>

@@ -47,25 +47,39 @@ pnpm run dev
 pnpm --dir backend run dev
 ```
 
+Only port 5173 needs to be reachable from your browser: the dev server proxies multiplayer traffic to the backend inside the container (see [Multiplayer backend in development](#multiplayer-backend-in-development)).
+
 ## Development
 
 ### Running the Development Server
 
-Start the frontend development server:
+Start the multiplayer backend:
 
 ```bash
-pnpm run dev
+pnpm --dir backend install
+pnpm --dir backend run dev
 ```
 
-Start the multiplayer backend in a second terminal:
+Start the frontend development server in a second terminal:
 
 ```bash
-cd backend
-pnpm install
 pnpm run dev
 ```
 
 The frontend will be available at `http://localhost:5173` and backend at `http://localhost:3001`.
+
+### Multiplayer backend in development
+
+The dev server (`pnpm run dev`) uses the **local** backend, not the hosted one. The frontend sends multiplayer requests to its own origin, and Vite proxies `/api` and `/socket.io` (including WebSockets) to `http://localhost:3001`. Start the backend before playing multiplayer, otherwise lobby creation fails.
+
+Because the frontend never calls `localhost:3001` directly, the same setup works when the dev server is opened from another device. To test multiplayer with phones on the same network, run `pnpm run dev --host` and open the network URL Vite prints. Join links and QR codes then point at that address.
+
+To change where the backend is:
+
+- `DEV_BACKEND_URL` changes the dev server's proxy target (default `http://localhost:3001`), e.g. `DEV_BACKEND_URL=http://localhost:3101 pnpm run dev`.
+- `VITE_PUBLIC_BACKEND_URL` makes the browser call that backend directly, skipping the proxy. It works for `pnpm run dev` and is baked in by `pnpm build`. For example, `VITE_PUBLIC_BACKEND_URL=https://api.blackout.beer pnpm run dev` develops against the hosted backend.
+
+Production builds (`pnpm build`, `pnpm run preview`, Docker, Cloudflare Pages) use `https://api.blackout.beer` unless `VITE_PUBLIC_BACKEND_URL` is set at build time. The logic lives in `src/lib/multiplayer/backendUrl.ts`.
 
 ### Preview Production Build
 
@@ -74,6 +88,8 @@ To preview the production build locally:
 ```bash
 pnpm run preview
 ```
+
+The preview has no proxy and uses the hosted backend. To preview against the local backend, build with `VITE_PUBLIC_BACKEND_URL=http://localhost:3001 pnpm build`.
 
 ## Building
 
@@ -126,6 +142,8 @@ Run end-to-end tests with Playwright:
 ```bash
 pnpm run test:e2e
 ```
+
+This starts its own backend on port 3101 and a production build that points at it, so it does not need the dev servers running.
 
 Or simply:
 

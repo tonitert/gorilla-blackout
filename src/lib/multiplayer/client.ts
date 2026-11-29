@@ -8,10 +8,8 @@ import {
 	savePersistedMultiplayerSession,
 	type PersistedMultiplayerSession
 } from './persistedSession';
-import {
-	isPermanentMultiplayerErrorCode,
-	type MultiplayerConnectionState
-} from './connection';
+import { isPermanentMultiplayerErrorCode, type MultiplayerConnectionState } from './connection';
+import { resolveBackendUrl } from './backendUrl';
 
 export type GameMode = 'single' | 'multi';
 
@@ -39,10 +37,7 @@ export type MultiplayerResumeAvailability =
 			lobby: null;
 	  };
 
-const backendUrl =
-	import.meta.env.VITE_PUBLIC_BACKEND_URL ??
-	import.meta.env.PUBLIC_BACKEND_URL ??
-	'https://api.blackout.beer';
+const backendUrl = resolveBackendUrl(import.meta.env);
 
 const defaultSession: Session = {
 	mode: 'single',
@@ -171,7 +166,10 @@ function connect(options?: {
 
 	socket?.disconnect();
 	setConnectionState('connecting');
-	socket = io(backendUrl, { auth: { code: session.code, playerId: session.playerId } });
+	// An empty backendUrl means "same origin" (the dev server proxies it to the local backend).
+	socket = io(backendUrl || undefined, {
+		auth: { code: session.code, playerId: session.playerId }
+	});
 	const activeSocket = socket;
 
 	let initialStatePromise: Promise<void> | undefined;

@@ -39,14 +39,28 @@
 		);
 	});
 
+	// Last name/image received from the server. The inputs are only overwritten when these
+	// change, so a lobby update caused by someone else (e.g. a player joining) does not wipe
+	// a name the local player is in the middle of typing.
+	let syncedName: string | null = null;
+	let syncedImage: string | null = null;
+
 	$effect(() => {
 		const localPlayerId = $multiplayerStore.playerId;
 		const localPlayer = $multiplayerStore.lobby?.players.find(
 			(player) => player.id === localPlayerId
 		);
 		if (!localPlayer) return;
-		localName = localPlayer.name;
-		localImage = (localPlayer.image in playerImages ? localPlayer.image : 'default') as PlayerImage;
+		if (localPlayer.name !== syncedName) {
+			syncedName = localPlayer.name;
+			localName = localPlayer.name;
+		}
+		if (localPlayer.image !== syncedImage) {
+			syncedImage = localPlayer.image;
+			localImage = (
+				localPlayer.image in playerImages ? localPlayer.image : 'default'
+			) as PlayerImage;
+		}
 	});
 
 	const inviteUrl = $derived.by(() => {
@@ -101,6 +115,10 @@
 			await updateLobbyPlayer({ image });
 		} catch {
 			error = m.common_image_save_failed;
+			// Show the character the server still has instead of the one that failed to save.
+			if (syncedImage !== null) {
+				localImage = (syncedImage in playerImages ? syncedImage : 'default') as PlayerImage;
+			}
 		}
 	}
 

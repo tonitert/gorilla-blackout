@@ -42,7 +42,18 @@
 			return players;
 		}
 
-		return ($multiplayerStore.lobby?.players as Player[] | undefined) ?? players;
+		const lobbyPlayers = $multiplayerStore.lobby?.players as Player[] | undefined;
+		if (!lobbyPlayers) {
+			return players;
+		}
+
+		// The lobby copy is only refreshed when someone joins, leaves or edits their player, so
+		// its positions go stale as soon as anyone moves. Board positions come from the game state.
+		const gamePositions = new Map(players.map((player) => [player.id, player.position]));
+		return lobbyPlayers.map((player) => ({
+			...player,
+			position: gamePositions.get(player.id) ?? player.position
+		}));
 	});
 
 	const localPlayer = $derived.by(() => {
@@ -76,13 +87,27 @@
 		}
 	});
 
+	// Last name/image received from the server. The inputs are only overwritten when these
+	// change, so updates caused by other players (moves, joins) do not wipe a name the local
+	// player is in the middle of typing.
+	let syncedName: string | null = null;
+	let syncedImage: string | null = null;
+
 	$effect(() => {
 		if (!localPlayer) {
 			return;
 		}
 
-		localName = localPlayer.name;
-		localImage = (localPlayer.image in playerImages ? localPlayer.image : 'default') as PlayerImage;
+		if (localPlayer.name !== syncedName) {
+			syncedName = localPlayer.name;
+			localName = localPlayer.name;
+		}
+		if (localPlayer.image !== syncedImage) {
+			syncedImage = localPlayer.image;
+			localImage = (
+				localPlayer.image in playerImages ? localPlayer.image : 'default'
+			) as PlayerImage;
+		}
 	});
 
 	function canRemovePlayer(playerId?: string) {
@@ -113,6 +138,10 @@
 			await updateLobbyPlayer({ image });
 		} catch {
 			multiplayerError = m.common_image_save_failed;
+			// Show the character the server still has instead of the one that failed to save.
+			if (syncedImage !== null) {
+				localImage = (syncedImage in playerImages ? syncedImage : 'default') as PlayerImage;
+			}
 		}
 	}
 

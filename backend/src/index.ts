@@ -3,6 +3,7 @@ import cors from '@fastify/cors';
 import { Server, type Socket } from 'socket.io';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
+import { reconcileClientState, withPlayers } from './players.js';
 
 const port = Number(process.env.PORT ?? 3001);
 const app = Fastify({ logger: true });
@@ -153,39 +154,13 @@ function removePlayerFromLobby(lobby: Lobby, targetPlayerId: string): RemovePlay
 
 	const gameEnded = false;
 	if (lobby.state) {
-		const remainingStatePlayers = lobby.state.players.filter((player) => player.id !== targetPlayerId);
-		let nextTurnInProgress = lobby.state.turnInProgress;
-		let nextTurnOwnerId = lobby.state.turnOwnerId;
-		let nextCurrentTurnPlayerId = lobby.state.currentTurnPlayerId;
-		let nextPhase = lobby.state.phase;
-		let nextActiveTilePosition = lobby.state.activeTilePosition;
-		let nextActiveTileTrigger = lobby.state.activeTileTrigger;
-		let nextDiceValue = lobby.state.diceValue;
-
-		if (nextTurnOwnerId === targetPlayerId) {
-			nextTurnInProgress = false;
-			nextTurnOwnerId = null;
-			nextPhase = 'idle';
-			nextActiveTilePosition = null;
-			nextActiveTileTrigger = null;
-			nextDiceValue = null;
+		lobby.state = withPlayers(
+			lobby.state,
+			lobby.state.players.filter((player) => player.id !== targetPlayerId)
+		);
+		if (lobby.state.phase !== 'rolling') {
+			lobby.pendingRoll = null;
 		}
-
-		if (nextCurrentTurnPlayerId === targetPlayerId) {
-			nextCurrentTurnPlayerId = remainingStatePlayers[0]?.id ?? null;
-		}
-
-		lobby.state = {
-			...lobby.state,
-			players: remainingStatePlayers,
-			turnInProgress: nextTurnInProgress,
-			turnOwnerId: nextTurnOwnerId,
-			currentTurnPlayerId: nextCurrentTurnPlayerId,
-			phase: nextPhase,
-			activeTilePosition: nextActiveTilePosition,
-			activeTileTrigger: nextActiveTileTrigger,
-			diceValue: nextDiceValue
-		};
 	}
 
 	return {
@@ -451,8 +426,8 @@ io.on('connection', (socket) => {
 			: previous?.currentTurnPlayerId;
 		if (allowedActor && allowedActor !== playerId) return;
 
-		lobby.state = parsedState.data;
-		lobby.players = parsedState.data.players.map((player) => ({ ...player }));
+		lobby.state = reconcileClientState(lobby.players, parsedState.data);
+		lobby.players = lobby.state.players.map((player) => ({ ...player }));
 		if (lobby.state.diceValue !== null) {
 			lobby.pendingRoll = null;
 		}
