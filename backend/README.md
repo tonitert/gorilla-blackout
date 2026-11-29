@@ -9,7 +9,18 @@ pnpm install
 pnpm dev
 ```
 
-Server runs on `http://localhost:3001`.
+Server runs on `http://localhost:3001` (set `PORT` to change it).
+
+The frontend dev server (`pnpm run dev` in the repo root) proxies `/api` and `/socket.io` to this server, so start it before playing multiplayer locally. If it runs on another port or host, start the frontend with `DEV_BACKEND_URL=http://host:port pnpm run dev`. See "Multiplayer backend in development" in the root README.
+
+## Build
+
+```bash
+pnpm build   # compiles src/ to dist/ (gitignored)
+pnpm start   # runs dist/index.js
+```
+
+The Docker image runs both steps itself.
 
 ## API
 
