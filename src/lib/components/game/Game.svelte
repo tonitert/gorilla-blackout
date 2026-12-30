@@ -525,7 +525,10 @@
 	});
 </script>
 
-<section style="height: 100vh; height: 100svh;" class="flex w-full flex-col items-start pb-2">
+<section
+	style="height: 100vh; height: 100svh;"
+	class="game-screen flex w-full flex-col items-start pb-2"
+>
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
 		class="game relative m-auto aspect-square max-h-[100vw] max-w-[100vw] grow-1 cursor-pointer"
@@ -624,7 +627,7 @@
 		</p>
 	{/if}
 
-	<div class="relative m-auto flex grow-0 items-center justify-center gap-12">
+	<div class="relative m-auto flex grow-0 flex-wrap items-center justify-center gap-x-12 gap-y-2">
 		{#if shouldShowReconnectOverlay}
 			<div
 				class="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-black/75 px-4 text-center text-sm font-semibold text-white"
@@ -699,7 +702,17 @@
 />
 
 <style>
-	* {
-		touch-action: manipulation;
+	/* Lock the page while in game. Otherwise a tap that moves slightly starts a scroll in mobile
+	   Safari, which cancels the click. Dialogs render outside .game-screen, so they still scroll.
+	   Pinch zoom stays available so nobody gets stuck zoomed in. */
+	:global(html:has(.game-screen)),
+	:global(html:has(.game-screen) body) {
+		overflow: hidden;
+		overscroll-behavior: none;
+	}
+
+	.game-screen,
+	.game-screen :global(*) {
+		touch-action: pinch-zoom;
 	}
 </style>

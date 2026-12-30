@@ -1,4 +1,5 @@
 import type { playerImages } from './components/game/playerImages';
+import { randomId } from './helpers/randomId';
 
 export class Player {
 	position: number;
@@ -11,6 +12,6 @@ export class Player {
 		id?: string
 	) {
 		this.position = position || 0; // Default starting position
-		this.id = id || crypto.randomUUID();
+		this.id = id || randomId();
 	}
 }
