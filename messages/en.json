@@ -117,6 +117,8 @@
 
 	"dice_roll": "Roll the die",
 	"dice_rolling": "Rolling..",
+	"dice_rolling_alt": "Die in the air",
+	"dice_result_alt": "Die showing {number}",
 
 	"wheel_spin": "Spin the wheel",
 	"wheel_wait": "Wait..",
