@@ -4,6 +4,10 @@
 	"meta_description": "A fierce drinking game for students! Roll the die to reach the finish, but watch out for the Wheel of Rage, the waterfall and other surprises! Your goal is to reach the finish, but along the way you may face challenges, tasks, a waterfall tile and plenty of shots.",
 	"language_label": "Language",
 
+	"settings_title": "Settings",
+	"settings_board_zoom": "Zoom when a player moves",
+	"settings_board_zoom_description": "The board zooms in on a player while they move.",
+
 	"setup_logo_alt": "Gorilla Blackout - the hardcore drinking game for students!",
 	"setup_intro_1": "Welcome to Gorilla Blackout, an extremely firece drinking game made by two students! It's a board game played with dice, so naturally the goal is to reach the finish while completing tasks on the board, but that's easier said than done - and the more players join, the harder the game gets!",
 	"setup_intro_2": "The game involves drinking plenty of both light and strong drinks, so we recommend players stock up generously. Good luck!",

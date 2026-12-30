@@ -4,6 +4,10 @@
 	"meta_description": "Raju juomapeli opiskelijoille! Heitä noppaa päästäksesi maaliin, mutta varo Rajua Pyörää, vesiputousta ja muita yllätyksiä! Tavoitteenasi on päästä maaliin, mutta matkalla saatat kohdata haasteita, tehtäviä, vesiputous-ruudun ja päästä juomaan shotteja.",
 	"language_label": "Kieli",
 
+	"settings_title": "Asetukset",
+	"settings_board_zoom": "Zoomaus pelaajan liikkuessa",
+	"settings_board_zoom_description": "Pelilauta zoomaa pelaajaan, kun hän liikkuu.",
+
 	"setup_logo_alt": "Gorilla Blackout - rankka juomapeli opiskelijoille!",
 	"setup_intro_1": "Tervetuloa Gorilla Blackoutiin, kahden opiskelijan kehittämään äärimmäisen rajuun juomapeliin! Nopilla pelattavana lautapelinä luonnollisesti tavoitteena on päästä maaliin suorittaen tehtäviä laudalla, mutta se on helpommin sanottu kuin tehty - ja peli on sitä rankempi, mitä enemmän pelaajia on mukana!",
 	"setup_intro_2": "Pelissä juodaan paljon sekä mietoja että vahvoja, joten suosittelemme pelaajia varustautumaan varsin runsaasti. Onnea matkaan!",

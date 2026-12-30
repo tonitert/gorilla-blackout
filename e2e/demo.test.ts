@@ -2442,3 +2442,118 @@ test.describe.serial('multiplayer and advanced flows', () => {
 		await Promise.all(contexts.map((context) => context.close()));
 	});
 });
+
+test.describe('board zoom', () => {
+	const zoomUrl = '/?e2e=1&playTiles=1&boardZoom=1';
+
+	function readBoardScale(page: Page): Promise<number> {
+		return page
+			.getByTestId('board-camera')
+			.evaluate((element) => new DOMMatrix(getComputedStyle(element).transform).a);
+	}
+
+	async function playTurn(page: Page) {
+		await page.evaluate(() => {
+			(window as Window & { __GB_NEXT__?: () => void }).__GB_NEXT__?.();
+		});
+	}
+
+	/** Records the largest zoom and whether a tile was ever shown while the board was zoomed in. */
+	async function recordZoom(page: Page) {
+		await page.evaluate(() => {
+			const target = window as Window & { __ZOOM__?: { max: number; tileDuringWalk: boolean } };
+			const record = (target.__ZOOM__ = { max: 1, tileDuringWalk: false });
+			const camera = document.querySelector('[data-testid="board-camera"]')!;
+			const sample = () => {
+				const scale = new DOMMatrix(getComputedStyle(camera).transform).a;
+				const time = Number(camera.getAnimations()[0]?.currentTime ?? 0);
+				record.max = Math.max(record.max, scale);
+				if (time > 0 && time < 1800 && document.querySelector('.backdrop')) {
+					record.tileDuringWalk = true;
+				}
+				requestAnimationFrame(sample);
+			};
+			sample();
+		});
+	}
+
+	function readRecord(page: Page) {
+		return page.evaluate(
+			() => (window as Window & { __ZOOM__?: { max: number; tileDuringWalk: boolean } }).__ZOOM__!
+		);
+	}
+
+	test.use({ viewport: { width: 390, height: 664 } });
+
+	test('zooms in on the moving player before showing the tile', async ({ page }) => {
+		await startSingleDeviceGame(page, zoomUrl);
+		await recordZoom(page);
+		await playTurn(page);
+
+		await expect(page.getByText('Juo 2 huikkaa!')).toBeVisible({ timeout: syncTimeoutMs });
+		await expect.poll(() => readBoardScale(page)).toBe(1);
+		const { max, tileDuringWalk } = await readRecord(page);
+		expect(max).toBeGreaterThan(2);
+		expect(tileDuringWalk).toBe(false);
+
+		await page.getByRole('button', { name: 'Sulje' }).click();
+		await expect(page.getByText('Pelaajan Beta vuoro!')).toBeVisible();
+	});
+
+	test('can be turned off in the settings and stays off after a reload', async ({ page }) => {
+		await page.goto(zoomUrl);
+		const zoomSwitch = page.getByRole('switch', { name: 'Zoomaus pelaajan liikkuessa' });
+		await page.getByTestId('settings-button').click();
+		await expect(zoomSwitch).toBeChecked();
+		await zoomSwitch.click();
+		await expect(zoomSwitch).not.toBeChecked();
+
+		await startSingleDeviceGame(page, zoomUrl);
+		await page.getByTestId('settings-button').click();
+		await expect(zoomSwitch).not.toBeChecked();
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+
+		await recordZoom(page);
+		await playTurn(page);
+		await expect(page.getByText('Juo 2 huikkaa!')).toBeVisible({ timeout: syncTimeoutMs });
+		await page.waitForTimeout(800);
+		expect((await readRecord(page)).max).toBe(1);
+	});
+
+	test('is off by default when the device asks for reduced motion', async ({ page }) => {
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await page.goto(zoomUrl);
+		await page.getByTestId('settings-button').click();
+		await expect(page.getByRole('switch')).not.toBeChecked();
+	});
+
+	test('pressing space in the settings does not play a turn', async ({ page }) => {
+		await startSingleDeviceGame(page, zoomUrl);
+		await page.getByTestId('settings-button').click();
+		const zoomSwitch = page.getByRole('switch');
+		await zoomSwitch.focus();
+		await page.keyboard.press('Space');
+		await expect(zoomSwitch).not.toBeChecked();
+		expect((await getExposedState(page)).phase).toBe('idle');
+	});
+
+	test('zooms on every device in a multiplayer game', async ({ browser }) => {
+		const { hostContext, guestContext, hostPage, guestPage } = await startMultiplayerGameInBrowser(
+			browser,
+			zoomUrl
+		);
+		await Promise.all([recordZoom(hostPage), recordZoom(guestPage)]);
+		await playTurn(hostPage);
+
+		for (const page of [hostPage, guestPage]) {
+			await expect(page.getByText('Juo 2 huikkaa!')).toBeVisible({ timeout: syncTimeoutMs });
+			const { max, tileDuringWalk } = await readRecord(page);
+			expect(max).toBeGreaterThan(2);
+			expect(tileDuringWalk).toBe(false);
+		}
+
+		await hostContext.close();
+		await guestContext.close();
+	});
+});
