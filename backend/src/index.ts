@@ -21,6 +21,15 @@ const gamePlayerSchema = z.object({
 	position: z.number().int().nonnegative()
 });
 
+// Keep in sync with src/lib/drinkMultiplier.ts in the frontend.
+const defaultDrinkMultiplier = 1;
+const drinkMultiplierSchema = z.number().min(0.5).max(3).multipleOf(0.5);
+
+const settingsSchema = z.object({
+	playerId: z.string(),
+	drinkMultiplier: drinkMultiplierSchema
+});
+
 const gameStateSchema = z.object({
 	players: z.array(gamePlayerSchema),
 	turn: z.number().int().nonnegative(),
@@ -34,6 +43,7 @@ const gameStateSchema = z.object({
 	diceValue: z.number().int().min(1).max(6).nullable(),
 	tileState: z.record(z.string(), z.unknown()).nullable(),
 	inGame: z.boolean(),
+	drinkMultiplier: drinkMultiplierSchema.default(defaultDrinkMultiplier),
 	spacebarTooltipShown: z.boolean(),
 	version: z.number(),
 	versionAvailable: z.string().nullable()
@@ -47,6 +57,7 @@ type Lobby = {
 	hostId: string;
 	players: Player[];
 	inGame: boolean;
+	drinkMultiplier: number;
 	state: GameState | null;
 	pendingRoll: number | null;
 };
@@ -68,7 +79,8 @@ const publicLobby = (lobby: Lobby) => ({
 	code: lobby.code,
 	hostId: lobby.hostId,
 	players: lobby.players,
-	inGame: lobby.inGame
+	inGame: lobby.inGame,
+	drinkMultiplier: lobby.drinkMultiplier
 });
 
 const createInitialGameState = (lobby: Lobby): GameState => ({
@@ -84,6 +96,7 @@ const createInitialGameState = (lobby: Lobby): GameState => ({
 	diceValue: null,
 	tileState: null,
 	inGame: true,
+	drinkMultiplier: lobby.drinkMultiplier,
 	spacebarTooltipShown: false,
 	version: 1,
 	versionAvailable: null
@@ -185,6 +198,7 @@ app.post('/api/lobbies', async (request, reply) => {
 		hostId: host.id,
 		players: [host],
 		inGame: false,
+		drinkMultiplier: defaultDrinkMultiplier,
 		state: null,
 		pendingRoll: null
 	};
@@ -324,6 +338,25 @@ app.get<{ Params: { code: string } }>('/api/lobbies/:code', async (request, repl
 	return { lobby: publicLobby(lobby) };
 });
 
+app.post<{ Params: { code: string } }>('/api/lobbies/:code/settings', async (request, reply) => {
+	const parsed = settingsSchema.safeParse(request.body);
+	if (!parsed.success) {
+		return reply.code(400).send({ error: parsed.error.message });
+	}
+	const lobby = lobbies.get(request.params.code.toUpperCase());
+	if (!lobby) return reply.code(404).send({ error: 'Lobby not found' });
+	if (parsed.data.playerId !== lobby.hostId) {
+		return reply.code(403).send({ error: 'Only host can change settings' });
+	}
+	lobby.drinkMultiplier = parsed.data.drinkMultiplier;
+	if (lobby.state) {
+		lobby.state = { ...lobby.state, drinkMultiplier: lobby.drinkMultiplier };
+	}
+	broadcastLobby(lobby);
+	broadcastGameState(lobby);
+	return { lobby: publicLobby(lobby) };
+});
+
 app.post<{ Params: { code: string }; Body: { playerId?: string } }>(
 	'/api/lobbies/:code/start',
 	async (request, reply) => {
@@ -426,7 +459,11 @@ io.on('connection', (socket) => {
 			: previous?.currentTurnPlayerId;
 		if (allowedActor && allowedActor !== playerId) return;
 
-		lobby.state = reconcileClientState(lobby.players, parsedState.data);
+		lobby.state = {
+			...reconcileClientState(lobby.players, parsedState.data),
+			// Set by the host through the settings endpoint, so a client can't revert it.
+			drinkMultiplier: lobby.drinkMultiplier
+		};
 		lobby.players = lobby.state.players.map((player) => ({ ...player }));
 		if (lobby.state.diceValue !== null) {
 			lobby.pendingRoll = null;

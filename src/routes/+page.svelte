@@ -82,10 +82,11 @@
 	{:else}
 		<Setup
 			{pendingState}
-			onStart={(newPlayers) => {
+			onStart={(newPlayers, drinkMultiplier) => {
 				gameState.update((state) => ({
 					...state,
 					players: newPlayers,
+					drinkMultiplier,
 					inGame: true,
 					turnInProgress: false,
 					turnOwnerId: null,

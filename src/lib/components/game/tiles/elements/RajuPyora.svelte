@@ -7,6 +7,9 @@
 	import wheel5050 from '$lib/assets/5050.png';
 	import wheelImage from '$lib/assets/rajupyora.png';
 	import MoveToStart from './raju/MoveToStart.svelte';
+	import { wheelImageSize, wheelNumbers } from '../../drinkNumbers/slots';
+	import { scaleDrinks } from '$lib/drinkMultiplier';
+	import { formatDrinkMultiplier, sips } from '$lib/i18n/drinks';
 	import { m } from '$lib/paraglide/messages';
 
 	const {
@@ -17,7 +20,8 @@
 		positions,
 		tileState,
 		setTileState,
-		canAct
+		canAct,
+		drinkMultiplier
 	}: ElementProps = $props();
 
 	let spinnerInstance: SvelteComponent | undefined = $state(undefined);
@@ -27,7 +31,7 @@
 			name: () => m.wheel_group_shot()
 		},
 		{
-			name: () => m.wheel_drink_and_give10()
+			name: (multiplier) => m.wheel_drink_and_give({ count: scaleDrinks(10, multiplier) })
 		},
 		{
 			name: () => m.wheel_back_to_start(),
@@ -51,25 +55,28 @@
 			setActionButtonText: setActionButtonText
 		}),
 		{
-			name: () => m.wheel_least_drunk_drinks10()
+			name: (multiplier) => m.wheel_least_drunk_drinks({ count: scaleDrinks(10, multiplier) })
 		},
 		{
-			name: () => m.wheel_drink_card_value()
+			name: (multiplier) =>
+				multiplier === 1
+					? m.wheel_drink_card_value()
+					: m.wheel_drink_card_value_multiplied({ multiplier: formatDrinkMultiplier(multiplier) })
 		},
 		{
-			name: () => m.wheel_drink5()
+			name: (multiplier) => m.wheel_drink({ count: scaleDrinks(5, multiplier) })
 		},
 		new SpinnerOption(() => m.wheel_super_rule(), Text, {
 			text: () => m.wheel_super_rule_text()
 		}),
 		{
-			name: () => m.wheel_give50()
+			name: (multiplier) => m.wheel_give({ count: scaleDrinks(50, multiplier) })
 		},
 		{
 			name: () => m.wheel_empty_drink()
 		},
 		{
-			name: () => m.wheel_drink_and_give10_sips()
+			name: (multiplier) => m.wheel_drink_and_give_sips({ sips: sips(10, multiplier) })
 		},
 		{
 			name: () => m.wheel_take_shot()
@@ -87,6 +94,9 @@
 	{spinsBeforeStop}
 	animation={true}
 	spinnerImage={wheelImage}
+	spinnerNumbers={wheelNumbers}
+	spinnerImageSize={wheelImageSize}
+	{drinkMultiplier}
 	animationDuration={15000}
 	{players}
 	{setActionButtonText}

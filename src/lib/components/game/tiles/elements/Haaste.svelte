@@ -3,6 +3,8 @@
 	import { ElementPropsTile } from './elementProps';
 	import { getRandomIntExcluding } from '$lib/helpers/wait';
 	import { isValidTargetIndex } from './advancedTileState';
+	import { sips } from '$lib/i18n/drinks';
+	import { defaultDrinkMultiplier } from '$lib/drinkMultiplier';
 	import { m } from '$lib/paraglide/messages';
 
 	const targetKey = 'challenge_targetIndex';
@@ -11,7 +13,8 @@
 		currentPlayerIndex,
 		tileState,
 		setTileState,
-		canAct = true
+		canAct = true,
+		drinkMultiplier = defaultDrinkMultiplier
 	}: ElementPropsTile = $props();
 	let targetIndex = $state<number | null>(null);
 
@@ -58,6 +61,9 @@
 
 {#if targetIndex !== null}
 	<p class="text-center text-xl">
-		{m.tile_challenge_text({ name: players[targetIndex].name })}
+		{m.tile_challenge_text({
+			name: players[targetIndex].name,
+			sips: sips(10, drinkMultiplier)
+		})}
 	</p>
 {/if}

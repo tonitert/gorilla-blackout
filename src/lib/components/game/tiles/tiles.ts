@@ -10,9 +10,15 @@ import SixToPass from './elements/SixToPass.svelte';
 import { tileImages } from '../tileImages';
 import { m } from '$lib/paraglide/messages';
 import type { LocalizedText } from '$lib/i18n/text';
+import { sips, sipsDrunkBy } from '$lib/i18n/drinks';
+import { scaleDrinks } from '$lib/drinkMultiplier';
+import { tileNumbers } from '../drinkNumbers/slots';
+import type { NumberSlot } from '../drinkNumbers/layout';
 
 export interface Tile<T extends object, Y extends object> {
 	image?: string;
+	/** Drink amounts drawn on top of the image. */
+	numbers?: NumberSlot[];
 	message?: LocalizedText;
 	customElement?: Component<ElementProps & T, { onActionButtonClick?: () => void }>;
 	props?: T;
@@ -31,63 +37,86 @@ const tileTypes: { [key: string]: Tile<any, any> } = {
 	},
 	drink2: {
 		image: tileImages.kaksihuikkaa,
-		message: () => m.tile_drink2()
+		numbers: tileNumbers.drink2,
+		message: (multiplier) => m.tile_drink({ sips: sips(2, multiplier) })
 	},
 	drink3: {
 		image: tileImages.kolmehuikkaa,
-		message: () => m.tile_drink3()
+		numbers: tileNumbers.drink3,
+		message: (multiplier) => m.tile_drink({ sips: sips(3, multiplier) })
 	},
 	drink4: {
 		image: tileImages.neljahuikkaa,
-		message: () => m.tile_drink4()
+		numbers: tileNumbers.drink4,
+		message: (multiplier) => m.tile_drink({ sips: sips(4, multiplier) })
 	},
 	paskaHeitto: {
 		image: tileImages.paskaHeitto,
-		message: () => m.tile_drink5()
+		numbers: tileNumbers.paskaHeitto,
+		message: (multiplier) => m.tile_drink({ sips: sips(5, multiplier) })
 	},
 	drink5: {
 		image: tileImages.viisiHuikkaa,
-		message: () => m.tile_drink5()
+		numbers: tileNumbers.drink5,
+		message: (multiplier) => m.tile_drink({ sips: sips(5, multiplier) })
 	},
 	give3: {
 		image: tileImages.jaa3,
-		message: () => m.tile_give3()
+		numbers: tileNumbers.give3,
+		message: (multiplier) => m.tile_give({ sips: sips(3, multiplier) })
 	},
 	give6: {
 		image: tileImages.jaa6,
-		message: () => m.tile_give6()
+		numbers: tileNumbers.give6,
+		message: (multiplier) => m.tile_give({ sips: sips(6, multiplier) })
 	},
 	give9: {
 		image: tileImages.jaa9,
-		message: () => m.tile_give9()
+		numbers: tileNumbers.give9,
+		message: (multiplier) => m.tile_give({ sips: sips(9, multiplier) })
 	},
 	mostDrunkDrinks3: {
 		image: tileImages.enitenSuba,
-		message: () => m.tile_most_drunk_drinks3()
+		numbers: tileNumbers.mostDrunkDrinks,
+		message: (multiplier) => m.tile_most_drunk_drinks({ sips: sipsDrunkBy(3, multiplier) })
 	},
 	leastDrunkDrinks5: {
 		image: tileImages.vahitenSuba,
-		message: () => m.tile_least_drunk_drinks5()
+		numbers: tileNumbers.leastDrunkDrinks,
+		message: (multiplier) => m.tile_least_drunk_drinks({ sips: sipsDrunkBy(5, multiplier) })
 	},
 	everyoneDrinks2: {
 		image: tileImages.kaikkiJuo2,
-		message: () => m.tile_everyone_drinks2()
+		numbers: tileNumbers.everyoneDrinks,
+		message: (multiplier) => m.tile_everyone_drinks({ sips: sipsDrunkBy(2, multiplier) })
 	},
 	everyoneDrinks3ExceptYou: {
 		image: tileImages.kaikkiJuo3,
-		message: () => m.tile_everyone_drinks3_except_you()
+		numbers: tileNumbers.everyoneDrinksExceptYou,
+		message: (multiplier) => m.tile_everyone_drinks_except_you({ sips: sipsDrunkBy(3, multiplier) })
 	},
 	onetwothree: {
 		image: tileImages.yksikaksikolme,
-		message: () => m.tile_onetwothree(),
+		numbers: tileNumbers.onetwothree,
+		message: (multiplier) =>
+			m.tile_onetwothree({
+				first: scaleDrinks(1, multiplier),
+				second: scaleDrinks(2, multiplier),
+				third: scaleDrinks(3, multiplier)
+			}),
 		customElement: Text,
 		props: {
-			text: () => m.tile_onetwothree_text()
+			text: (multiplier: number) =>
+				m.tile_onetwothree_text({
+					sips: sips(1, multiplier),
+					second: scaleDrinks(2, multiplier),
+					third: scaleDrinks(3, multiplier)
+				})
 		}
 	},
 	shutup: {
 		image: tileImages.turpaHiljaa,
-		message: () => m.tile_shutup()
+		message: (multiplier) => m.tile_shutup({ sips: sips(10, multiplier) })
 	},
 	safe: {
 		image: tileImages.safe,
@@ -126,11 +155,13 @@ const tileTypes: { [key: string]: Tile<any, any> } = {
 	},
 	leftDrinks3: {
 		image: tileImages.vasenSipuli,
-		message: () => m.tile_left_drinks3()
+		numbers: tileNumbers.leftDrinks,
+		message: (multiplier) => m.tile_left_drinks({ sips: sipsDrunkBy(3, multiplier) })
 	},
 	rightDrinks3: {
 		image: tileImages.oikeaMies,
-		message: () => m.tile_right_drinks3()
+		numbers: tileNumbers.rightDrinks,
+		message: (multiplier) => m.tile_right_drinks({ sips: sipsDrunkBy(3, multiplier) })
 	},
 	dieRollBack: {
 		image: tileImages.noppa,
@@ -152,7 +183,7 @@ const tileTypes: { [key: string]: Tile<any, any> } = {
 	},
 	rule: {
 		image: tileImages.saanto,
-		message: () => m.tile_rule()
+		message: (multiplier) => m.tile_rule({ count: scaleDrinks(5, multiplier) })
 	},
 	dices35back: {
 		image: tileImages.kolmekymmentaviisitaakse,
