@@ -1,6 +1,7 @@
 import { writable, type Writable, get } from 'svelte/store';
 import { type PlayerList } from './components/game/PlayerSelector.svelte';
 import { stateVersion } from './gameStateVersion';
+import { defaultDrinkMultiplier } from './drinkMultiplier';
 import { setItem, getItem } from './helpers/indexedDB';
 
 export interface GameState {
@@ -16,6 +17,7 @@ export interface GameState {
 	diceValue: number | null;
 	tileState: Record<string, unknown> | null;
 	inGame: boolean;
+	drinkMultiplier: number;
 	spacebarTooltipShown: boolean;
 	version: number;
 	versionAvailable: string | null;
@@ -39,6 +41,7 @@ const initialGameState: GameState = {
 	diceValue: null,
 	tileState: null,
 	inGame: false,
+	drinkMultiplier: defaultDrinkMultiplier,
 	spacebarTooltipShown: false,
 	...constantAttributes
 };
@@ -75,7 +78,8 @@ export function clearGameState() {
 		activeTileSessionId: 0,
 		diceValue: null,
 		tileState: null,
-		inGame: false
+		inGame: false,
+		drinkMultiplier: defaultDrinkMultiplier
 	});
 }
 

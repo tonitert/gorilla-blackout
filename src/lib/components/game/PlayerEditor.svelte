@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Button from '$lib/components/ui/button/button.svelte';
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
+	import DrinkMultiplierSlider from './DrinkMultiplierSlider.svelte';
 	import PlayerSelector from './PlayerSelector.svelte';
 	import type { Player } from '$lib/player';
 	import { lastTilePosition } from './Game.svelte';
@@ -27,9 +28,19 @@
 		mode?: 'single' | 'multi';
 		inviteCode?: string | null;
 		disabled?: boolean;
+		drinkMultiplier: number;
+		onDrinkMultiplierChange: (value: number) => Promise<void>;
 	}
 
-	let { players, onSubmit, mode = 'single', inviteCode = null, disabled = false }: Props = $props();
+	let {
+		players,
+		onSubmit,
+		mode = 'single',
+		inviteCode = null,
+		disabled = false,
+		drinkMultiplier,
+		onDrinkMultiplierChange
+	}: Props = $props();
 	let open = $state(false);
 	type PlayerImage = keyof typeof playerImages | 'default';
 	let localName = $state('');
@@ -161,6 +172,15 @@
 		}
 	}
 
+	async function onSaveDrinkMultiplier(value: number) {
+		try {
+			multiplayerError = null;
+			await onDrinkMultiplierChange(value);
+		} catch {
+			multiplayerError = m.drink_multiplier_save_failed;
+		}
+	}
+
 	async function onQuitGame() {
 		await quitCurrentGame();
 		open = false;
@@ -283,6 +303,12 @@
 					</ul>
 				</div>
 
+				<DrinkMultiplierSlider
+					value={drinkMultiplier}
+					disabled={!$multiplayerStore.isHost}
+					onChange={onSaveDrinkMultiplier}
+				/>
+
 				{#if multiplayerError}
 					<p class="text-red-500">{multiplayerError()}</p>
 				{/if}
@@ -293,6 +319,8 @@
 			</div>
 		{:else}
 			<div class="space-y-4">
+				<DrinkMultiplierSlider value={drinkMultiplier} onChange={onSaveDrinkMultiplier} />
+
 				<PlayerSelector
 					submitText={m.editor_save()}
 					compact={true}

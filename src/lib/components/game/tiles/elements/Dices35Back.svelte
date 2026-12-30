@@ -87,6 +87,6 @@
 			}
 		}}
 		count={2}
-		changesBeforeSettle={30}
+		rollDuration={2100}
 	/>
 {/if}

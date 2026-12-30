@@ -9,7 +9,8 @@
 		joinLobby,
 		multiplayerStore,
 		startLobbyGame,
-		updateLobbyPlayer
+		updateLobbyPlayer,
+		updateLobbySettings
 	} from '$lib/multiplayer/client';
 	import { buildJoinGameUrl, getJoinCodeFromSearch } from '$lib/multiplayer/invite';
 	import QrCode from '$lib/components/ui/QrCode.svelte';
@@ -17,6 +18,8 @@
 	import { gameStateStore } from '$lib/gameState.svelte';
 	import { playerImages } from './playerImages';
 	import { Player } from '$lib/player';
+	import { defaultDrinkMultiplier } from '$lib/drinkMultiplier';
+	import DrinkMultiplierSlider from './DrinkMultiplierSlider.svelte';
 	import { m } from '$lib/paraglide/messages';
 
 	type SetupMode = 'host' | 'join' | null;
@@ -132,6 +135,15 @@
 			await updateLobbyPlayer({ name: localName });
 		} catch {
 			error = m.common_name_save_failed;
+		}
+	}
+
+	async function onSaveDrinkMultiplier(drinkMultiplier: number) {
+		try {
+			error = null;
+			await updateLobbySettings({ drinkMultiplier });
+		} catch {
+			error = m.drink_multiplier_save_failed;
 		}
 	}
 
@@ -259,6 +271,14 @@
 					</li>
 				{/each}
 			</ul>
+
+			<div class="mt-6">
+				<DrinkMultiplierSlider
+					value={$multiplayerStore.lobby.drinkMultiplier ?? defaultDrinkMultiplier}
+					disabled={!$multiplayerStore.isHost}
+					onChange={onSaveDrinkMultiplier}
+				/>
+			</div>
 
 			{#if $multiplayerStore.isHost && !$multiplayerStore.lobby.inGame}
 				<div class="mt-6">

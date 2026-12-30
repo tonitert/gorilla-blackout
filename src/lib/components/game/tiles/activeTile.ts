@@ -3,7 +3,8 @@ import { selectActiveTileView, type ActiveTileTrigger, type ActiveTileView } fro
 
 export function getActiveTileView(
 	position: number | null,
-	trigger: ActiveTileTrigger | null
+	trigger: ActiveTileTrigger | null,
+	drinkMultiplier: number
 ): ActiveTileView | null {
 	if (position === null || !tiles.hasOwnProperty(position)) {
 		return null;
@@ -11,5 +12,5 @@ export function getActiveTileView(
 
 	const tile = tiles[position];
 
-	return selectActiveTileView(tile, trigger);
+	return selectActiveTileView(tile, trigger, drinkMultiplier);
 }

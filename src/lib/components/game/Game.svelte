@@ -8,6 +8,7 @@
 	import { tiles } from './tiles/tiles';
 	import type { ElementProps } from './tiles/elements/elementProps';
 	import { fade } from 'svelte/transition';
+	import { prefersReducedMotion } from 'svelte/motion';
 	import {
 		gameStateStore as gameState,
 		clearGameState,
@@ -25,12 +26,17 @@
 	import {
 		multiplayerStore,
 		requestServerDiceRoll,
-		serverDiceRollStore
+		serverDiceRollStore,
+		updateLobbySettings
 	} from '$lib/multiplayer/client';
 	import { canLocalMultiplayerPlayerAct } from '$lib/multiplayer/connection';
 	import { getActiveTileView } from './tiles/activeTile';
 	import { opensTile, type ActiveTileTrigger } from './tiles/tileVariant';
 	import { m } from '$lib/paraglide/messages';
+	import { defaultDrinkMultiplier } from '$lib/drinkMultiplier';
+	import MultipliedTileImage from './drinkNumbers/MultipliedTileImage.svelte';
+	import DrinkNumbers from './drinkNumbers/DrinkNumbers.svelte';
+	import { boardImageSize, boardNumbers } from './drinkNumbers/slots';
 	import { withPlayers } from '$lib/playerList';
 	import { onDestroy, untrack } from 'svelte';
 	import { getSettings } from '$lib/settings/settings.svelte';
@@ -85,8 +91,23 @@
 	});
 	let overlayButtonText: string | null = $state(null);
 	let overlayButtonSessionId: number | null = $state(null);
+	// A backend that predates the multiplier sends game states without it.
+	const drinkMultiplier = $derived($gameState.drinkMultiplier ?? defaultDrinkMultiplier);
+	// Tiles with a number in the image open with the original amount. The multiplier then flies into
+	// the number, and from that moment the image and the text show the multiplied amount.
+	let mergedTileSessionId: number | null = $state(null);
+	const animatesMultiplier = $derived(
+		drinkMultiplier !== 1 &&
+			!prefersReducedMotion.current &&
+			$gameState.activeTilePosition !== null &&
+			!!tiles[$gameState.activeTilePosition]?.numbers
+	);
+	const waitsForMerge = $derived(
+		animatesMultiplier && mergedTileSessionId !== $gameState.activeTileSessionId
+	);
+	const shownMultiplier = $derived(waitsForMerge ? 1 : drinkMultiplier);
 	let currentTile = $derived(
-		getActiveTileView($gameState.activeTilePosition, $gameState.activeTileTrigger)
+		getActiveTileView($gameState.activeTilePosition, $gameState.activeTileTrigger, shownMultiplier)
 	);
 	const activeOverlayButtonText = $derived(
 		overlayButtonSessionId === $gameState.activeTileSessionId ? overlayButtonText : null
@@ -432,6 +453,7 @@
 				});
 			},
 			canAct: canLocalPlayerAct,
+			drinkMultiplier: shownMultiplier,
 			movePlayer: (offset: number, index: number, triggerTile?: boolean) => {
 				gameState.update((state) => {
 					if (state.activeTilePosition === null || state.activeTileSessionId !== tileSessionId) {
@@ -543,6 +565,7 @@
 			class="absolute inset-0 isolate origin-top-left bg-contain bg-no-repeat"
 			style="background-image: url({board});"
 		>
+			<DrinkNumbers slots={boardNumbers} size={boardImageSize} multiplier={drinkMultiplier} />
 			{#each $gameState.players as player, i (player.id)}
 				{@const token = $tokens.get(player.id)}
 				<div
@@ -585,9 +608,7 @@
 							: $multiplayerStore.mode === 'multi' && $serverDiceRollStore !== null
 								? [$serverDiceRollStore]
 								: undefined}
-						timeBetweenChanges={useDeterministicE2EDice ? 30 : 70}
-						changesBeforeSettle={useDeterministicE2EDice ? 3 : 9}
-						finalWaitTime={useDeterministicE2EDice ? 250 : 2000}
+						rollDuration={useDeterministicE2EDice ? 90 : undefined}
 					/>
 				{/if}
 			{/if}
@@ -599,10 +620,14 @@
 					>
 						<p class="p-5 text-center text-2xl text-white">{currentTile.message}</p>
 						{#if currentTile.image}
-							<img
-								src={currentTile.image}
+							<MultipliedTileImage
+								image={currentTile.image}
 								alt={currentTile.message}
-								class="w-[40%] object-contain"
+								numbers={currentTile.numbers}
+								multiplier={drinkMultiplier}
+								merged={!waitsForMerge}
+								animated={animatesMultiplier}
+								onMerged={() => (mergedTileSessionId = $gameState.activeTileSessionId)}
 							/>
 						{/if}
 						{#if currentTile.element}
@@ -685,6 +710,14 @@
 			mode={$multiplayerStore.mode === 'multi' ? 'multi' : 'single'}
 			inviteCode={$multiplayerStore.lobby?.code ?? null}
 			disabled={shouldShowReconnectOverlay}
+			{drinkMultiplier}
+			onDrinkMultiplierChange={async (value) => {
+				if ($multiplayerStore.mode === 'multi') {
+					await updateLobbySettings({ drinkMultiplier: value });
+				} else {
+					gameState.update((state) => ({ ...state, drinkMultiplier: value }));
+				}
+			}}
 			onSubmit={(players) => {
 				gameState.update((state) => withPlayers(state, players));
 			}}

@@ -9,6 +9,7 @@ export class ElementProps {
 	tileState?: Record<string, unknown> | null;
 	setTileState?: (updater: (prev: Record<string, unknown>) => Record<string, unknown>) => void;
 	canAct?: boolean;
+	drinkMultiplier?: number;
 }
 
 export class ElementPropsTile extends ElementProps {

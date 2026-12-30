@@ -14,7 +14,14 @@ import { resolveBackendUrl } from './backendUrl';
 export type GameMode = 'single' | 'multi';
 
 export type LobbyPlayer = { id: string; name: string; image: string; position: number };
-export type Lobby = { code: string; hostId: string; players: LobbyPlayer[]; inGame: boolean };
+export type Lobby = {
+	code: string;
+	hostId: string;
+	players: LobbyPlayer[];
+	inGame: boolean;
+	/** Missing when the backend predates the setting. */
+	drinkMultiplier?: number;
+};
 
 type Session = {
 	mode: GameMode;
@@ -448,6 +455,17 @@ export async function updateLobbyPlayer(data: { name?: string; image?: string })
 		isHost: payload.lobby.hostId === state.playerId,
 		lobby: payload.lobby
 	}));
+}
+
+/** Only the host may change these. The server passes the change on to every player. */
+export async function updateLobbySettings(settings: { drinkMultiplier: number }) {
+	const session = get(multiplayerStore);
+	if (!session.code || !session.playerId) return;
+	const payload = await post<{ lobby: Lobby }>(`/api/lobbies/${session.code}/settings`, {
+		playerId: session.playerId,
+		...settings
+	});
+	multiplayerStore.update((state) => ({ ...state, lobby: payload.lobby }));
 }
 
 export async function removeLobbyPlayer(targetPlayerId: string) {

@@ -11,6 +11,7 @@ type ExposedGameState = {
 	turnOwnerId?: string | null;
 	diceValue?: number | null;
 	tileState?: Record<string, unknown> | null;
+	drinkMultiplier?: number;
 };
 
 const unskippableTilePositions = new Set([32, 54, 55]);
@@ -32,11 +33,12 @@ async function getExposedRoll(page: Page): Promise<number | null | undefined> {
 	});
 }
 
-async function getVisibleDieNumber(page: Page): Promise<number | null> {
-	const alt = await page.locator('img.dice').first().getAttribute('alt');
-	if (!alt) return null;
-	const match = alt.match(/(\d+)/);
-	return match ? Number(match[1]) : null;
+async function expectDiceToLandOn(page: Page, values: number[]) {
+	const dice = page.locator('.dice[data-settled="true"]');
+	await expect(dice).toHaveCount(values.length, { timeout: syncTimeoutMs });
+	for (const [index, value] of values.entries()) {
+		await expect(dice.nth(index)).toHaveAccessibleName(`Noppa, silmäluku ${value}`);
+	}
 }
 
 function getExpectedLandingPosition(startPosition: number, roll: number): number {
@@ -464,6 +466,71 @@ test('switching language mid-game translates the open tile without losing game s
 	expect(state.players.map((player) => player.name)).toEqual(['Alpha', 'Beta']);
 });
 
+test('drink multiplier set before the game scales tile text and images', async ({ page }) => {
+	await page.goto('/?e2e=1&playTiles=1');
+	const slider = page.getByRole('slider', { name: 'Juomien määrän kerroin' });
+	await slider.fill('2');
+	await expect(page.getByTestId('drink-multiplier-value')).toHaveText('2×');
+	await page.getByLabel('Nimi').nth(0).fill('Alpha');
+	await page.getByLabel('Nimi').nth(1).fill('Beta');
+	await page.getByRole('button', { name: 'Aloita peli' }).click();
+	await expect(page.locator('.game')).toBeVisible();
+	expect((await getExposedState(page)).drinkMultiplier).toBe(2);
+
+	// Tile 40 is "drink 5".
+	await injectGameState(page, {
+		phase: 'tile',
+		activeTilePosition: 40,
+		activeTileTrigger: 'landing',
+		activeTileSessionId: 1
+	});
+	await expect(page.getByText('Juo 10 huikkaa!')).toBeVisible();
+	await expect(page.locator('.backdrop').getByTestId('drink-numbers')).toHaveText('10');
+
+	// The multiplier can also be changed while playing.
+	await page.getByRole('button', { name: 'Muokkaa pelaajia' }).first().click();
+	await slider.fill('0.5');
+	await expect(page.getByTestId('drink-multiplier-value')).toHaveText('0,5×');
+	await page.keyboard.press('Escape');
+	await expect(page.getByText('Juo 3 huikkaa!')).toBeVisible();
+	await expect(page.locator('.backdrop').getByTestId('drink-numbers')).toHaveText('3');
+});
+
+test('multiplier flies into the tile number and changes the amount', async ({ page }) => {
+	const openTile = async (position: number, sessionId: number) =>
+		injectGameState(page, {
+			phase: 'tile',
+			activeTilePosition: position,
+			activeTileTrigger: 'landing',
+			activeTileSessionId: sessionId
+		});
+	const badge = page.getByTestId('multiplier-badge');
+	const number = page.locator('.backdrop').getByTestId('drink-numbers');
+
+	await startSingleDeviceGame(page, '/?e2e=1&playTiles=1');
+
+	// Nothing to animate without a multiplier.
+	await openTile(40, 1);
+	await expect(number).toHaveText('5');
+	await expect(badge).toHaveCount(0);
+
+	await injectGameState(page, { phase: 'idle', activeTilePosition: null, drinkMultiplier: 2 });
+	await openTile(40, 2);
+	await expect(badge).toHaveText('2×');
+	await expect(number).toHaveText('5');
+	await expect(page.getByTestId('multiplier-explosion')).toBeAttached();
+	await expect(badge).toHaveCount(0);
+	await expect(number).toHaveText('10');
+	await expect(page.getByText('Juo 10 huikkaa!')).toBeVisible();
+
+	// With reduced motion the final amount is there right away.
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await injectGameState(page, { phase: 'idle', activeTilePosition: null });
+	await openTile(20, 3);
+	await expect(number).toHaveText('8', { timeout: 1_000 });
+	await expect(badge).toHaveCount(0);
+});
+
 test('starting a turn on a move-start tile opens that interaction for the current player', async ({
 	page
 }) => {
@@ -701,6 +768,108 @@ test('a normal roll that reaches the last tile ends the turn', async ({ page }) 
 		currentTurnPlayerId: beta,
 		phase: 'idle',
 		activeTilePosition: null
+	});
+});
+
+test.describe('3D dice', () => {
+	/** Samples how the dice are turned on every frame, from the first one shown until they land. */
+	async function recordDice(page: Page) {
+		await page.evaluate(() => {
+			const target = window as Window & { __DICE__?: { facing: number; settled: boolean }[][] };
+			const frames: { facing: number; settled: boolean }[][] = (target.__DICE__ = []);
+			const sample = () => {
+				const dice = [...document.querySelectorAll<HTMLElement>('.dice')];
+				if (dice.length > 0) {
+					frames.push(
+						dice.map((die) => {
+							const { transform } = getComputedStyle(die.querySelector('.cube')!);
+							const { m13, m23, m33 } = new DOMMatrix(transform);
+							return {
+								// 1 when one side faces the viewer exactly, less when the die is tilted.
+								facing: Math.max(Math.abs(m13), Math.abs(m23), Math.abs(m33)),
+								settled: die.dataset.settled === 'true'
+							};
+						})
+					);
+				}
+				requestAnimationFrame(sample);
+			};
+			sample();
+		});
+	}
+
+	async function expectThrowFromTopViewToTopView(page: Page, count: number) {
+		const frames = await page.evaluate(
+			() =>
+				(window as Window & { __DICE__?: { facing: number; settled: boolean }[][] }).__DICE__ ?? []
+		);
+		for (let die = 0; die < count; die++) {
+			const samples = frames.map((frame) => frame[die]);
+			expect(samples[0].facing).toBeCloseTo(1, 3);
+			expect(Math.min(...samples.map(({ facing }) => facing))).toBeLessThan(0.85);
+			const settledSamples = samples.filter(({ settled }) => settled);
+			expect(settledSamples.length).toBeGreaterThan(0);
+			for (const { facing } of settledSamples) expect(facing).toBeCloseTo(1, 3);
+		}
+	}
+
+	test('a turn throws one die and moves the player by the number shown', async ({ page }) => {
+		await startSingleDeviceGame(page, '/?e2e=1&playTiles=1&randomDice=1');
+		await recordDice(page);
+		await page.evaluate(() => {
+			(window as Window & { __GB_NEXT__?: () => void }).__GB_NEXT__?.();
+		});
+
+		const die = page.locator('.dice[data-settled="true"]');
+		await expect(die).toHaveCount(1);
+		const roll = Number((await die.getAttribute('aria-label'))?.match(/\d/)?.[0]);
+		await expectThrowFromTopViewToTopView(page, 1);
+		await expect
+			.poll(async () => (await getExposedState(page)).players[0].position)
+			.toBe(getExpectedLandingPosition(0, roll));
+	});
+
+	async function rollTwoDice(page: Page, rolls: number[]) {
+		await startSingleDeviceGame(page, '/?e2e=1&playTiles=1');
+		const { players } = await getExposedState(page);
+		await injectGameState(page, {
+			players: players.map((player, index) => (index === 0 ? { ...player, position: 53 } : player)),
+			currentTurnPlayerId: players[0].id,
+			turnInProgress: true,
+			turnOwnerId: players[0].id,
+			phase: 'tile',
+			activeTilePosition: 53,
+			activeTileTrigger: 'landing',
+			activeTileSessionId: 1,
+			diceValue: null,
+			tileState: { dice_stage: 'waitingForRoll', dice_rolls: rolls }
+		});
+		await expect(page.getByRole('button', { name: 'Heitä noppaa', exact: true })).toBeVisible();
+		await recordDice(page);
+		await page.evaluate(() => {
+			(window as Window & { __GB_TILE_ACTION__?: () => void }).__GB_TILE_ACTION__?.();
+		});
+	}
+
+	test('the two-dice tile throws both dice', async ({ page }) => {
+		await rollTwoDice(page, [2, 5]);
+		await expectDiceToLandOn(page, [2, 5]);
+		await expectThrowFromTopViewToTopView(page, 2);
+	});
+
+	test('shows the result without tumbling when the device asks for reduced motion', async ({
+		page
+	}) => {
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await rollTwoDice(page, [2, 5]);
+		await expectDiceToLandOn(page, [2, 5]);
+		const animations = await page.evaluate(
+			() =>
+				document
+					.getAnimations()
+					.filter(({ effect }) => (effect as KeyframeEffect).target?.closest('.dice')).length
+		);
+		expect(animations).toBe(0);
 	});
 });
 
@@ -971,30 +1140,10 @@ test.describe.serial('multiplayer and advanced flows', () => {
 			.not.toBeNull();
 
 		const hostRoll = await getExposedRoll(hostPage);
-		await hostPage.waitForTimeout(900);
-		expect(await getVisibleDieNumber(hostPage)).toBe(hostRoll);
-
-		await expect
-			.poll(
-				async () => {
-					const hostDie = await getVisibleDieNumber(hostPage);
-					const roll = await getExposedRoll(hostPage);
-					return hostDie !== null && roll !== null && hostDie === roll;
-				},
-				{ timeout: syncTimeoutMs }
-			)
-			.toBe(true);
-
-		await expect
-			.poll(
-				async () => {
-					const guestDie = await getVisibleDieNumber(guestPage);
-					const roll = await getExposedRoll(guestPage);
-					return guestDie !== null && roll !== null && guestDie === roll;
-				},
-				{ timeout: syncTimeoutMs }
-			)
-			.toBe(true);
+		expect(hostRoll).not.toBeNull();
+		await Promise.all(
+			[hostPage, guestPage].map((page) => expectDiceToLandOn(page, [hostRoll as number]))
+		);
 
 		await hostContext.close();
 		await guestContext.close();
@@ -1024,6 +1173,53 @@ test.describe.serial('multiplayer and advanced flows', () => {
 		await expect(
 			hostPage.getByRole('button', { name: 'Aloita monen laitteen peli' })
 		).toBeVisible();
+
+		await hostContext.close();
+		await guestContext.close();
+	});
+
+	test('host sets the drink multiplier for everyone', async ({ browser }) => {
+		const hostContext = await browser.newContext();
+		const guestContext = await browser.newContext();
+		const host = await hostContext.newPage();
+		const guest = await guestContext.newPage();
+		const slider = (page: Page) => page.getByRole('slider', { name: 'Juomien määrän kerroin' });
+
+		await host.goto('/?e2e=1');
+		await guest.goto('/?e2e=1');
+		await host.getByRole('button', { name: 'Monen laitteen peli (Beta)' }).click();
+		await host.getByRole('button', { name: 'Hostaa peli' }).click();
+		const code = await createLobbyAndReadCode(host);
+		await guest.getByRole('button', { name: 'Monen laitteen peli (Beta)' }).click();
+		await guest.getByRole('button', { name: 'Liity peliin' }).click();
+		await joinLobbyWithCode(guest, code);
+
+		// Only the host can move the slider, and the guest sees the chosen value.
+		await expect(slider(guest)).toBeDisabled({ timeout: networkTimeoutMs });
+		await slider(host).fill('3');
+		await expect(slider(guest)).toHaveValue('3', { timeout: syncTimeoutMs });
+
+		await host.getByRole('button', { name: 'Aloita monen laitteen peli' }).click();
+		for (const page of [host, guest]) {
+			await expect(page.locator('.game')).toBeVisible({ timeout: syncTimeoutMs });
+			await expect
+				.poll(async () => (await getExposedState(page)).drinkMultiplier, { timeout: syncTimeoutMs })
+				.toBe(3);
+		}
+
+		await host.getByRole('button', { name: 'Muokkaa pelaajia' }).first().click();
+		await slider(host).fill('1.5');
+		await expect
+			.poll(async () => (await getExposedState(guest)).drinkMultiplier, { timeout: syncTimeoutMs })
+			.toBe(1.5);
+
+		// A turn played by the host keeps the multiplier.
+		await host.keyboard.press('Escape');
+		await host.getByRole('button', { name: 'Seuraava vuoro' }).last().click();
+		await expect
+			.poll(async () => (await getExposedState(guest)).turn, { timeout: syncTimeoutMs })
+			.toBe(1);
+		expect((await getExposedState(guest)).drinkMultiplier).toBe(1.5);
 
 		await hostContext.close();
 		await guestContext.close();
