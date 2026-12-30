@@ -6,6 +6,8 @@
 	import type { PlayerList } from './PlayerSelector.svelte';
 	import { Skeleton } from '../ui/skeleton';
 	import Announcements from './Announcements.svelte';
+	import DrinkMultiplierSlider from './DrinkMultiplierSlider.svelte';
+	import { defaultDrinkMultiplier } from '$lib/drinkMultiplier';
 	import MultiplayerSetup from './MultiplayerSetup.svelte';
 	import {
 		getMultiplayerResumeAvailability,
@@ -22,10 +24,12 @@
 		onStart,
 		pendingState
 	}: {
-		onStart: (players: PlayerList) => void;
+		onStart: (players: PlayerList, drinkMultiplier: number) => void;
 		pendingState: GameState | 'loading' | undefined;
 	} = $props();
 
+	// Kept out of the game state until the game starts: changing that would overwrite the saved game.
+	let drinkMultiplier = $state(defaultDrinkMultiplier);
 	let appliedJoinCode = $state(false);
 	let multiplayerResumeAvailability = $state<MultiplayerResumeAvailability>({
 		status: 'unavailable',
@@ -171,7 +175,13 @@
 	</div>
 
 	{#if $multiplayerStore.mode === 'single'}
-		<PlayerSelector onSubmit={onStart}></PlayerSelector>
+		<DrinkMultiplierSlider
+			value={drinkMultiplier}
+			onChange={(value) => {
+				drinkMultiplier = value;
+			}}
+		/>
+		<PlayerSelector onSubmit={(players) => onStart(players, drinkMultiplier)}></PlayerSelector>
 	{:else}
 		<MultiplayerSetup />
 	{/if}

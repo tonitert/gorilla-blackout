@@ -22,7 +22,9 @@
 	"devDependencies": {
 		"@eslint/compat": "^1.2.5",
 		"@eslint/js": "^9.18.0",
+		"@fontsource/archivo-black": "^6.0.1",
 		"@fontsource/fira-mono": "^5.0.0",
+		"@fontsource/ultra": "^6.0.0",
 		"@internationalized/date": "^3.8.2",
 		"@lucide/svelte": "^0.544.0",
 		"@neoconfetti/svelte": "^2.0.0",

@@ -1,6 +1,7 @@
 <script lang="ts" module>
 	import { ElementProps } from './elementProps';
 	import type { LocalizedText } from '$lib/i18n/text';
+	import type { NumberSlot } from '../../drinkNumbers/layout';
 	export class SpinnerOption<T extends Record<string, any>> {
 		name?: LocalizedText;
 		element?: Component<T>;
@@ -18,6 +19,8 @@
 		options: SpinnerOption<any>[] = [];
 		spinsBeforeStop?: number;
 		spinnerImage: string = '';
+		spinnerNumbers?: NumberSlot[] = [];
+		spinnerImageSize?: { width: number; height: number };
 		animationDuration?: number = 0;
 		topOffset?: number = 0;
 		riggedRandom?: number = undefined;
@@ -39,6 +42,8 @@
 	} from './advancedTileState';
 	import { playSpinnerIntroWithSound } from './spinnerVideo';
 	import { resolveText } from '$lib/i18n/text';
+	import { defaultDrinkMultiplier } from '$lib/drinkMultiplier';
+	import DrinkNumbers from '../../drinkNumbers/DrinkNumbers.svelte';
 	import { m } from '$lib/paraglide/messages';
 
 	const {
@@ -48,13 +53,16 @@
 		spinsBeforeStop = 6,
 		animation = false,
 		spinnerImage,
+		spinnerNumbers = [],
+		spinnerImageSize,
 		animationDuration = 15000,
 		topOffset = 0,
 		riggedRandom = undefined,
 		tileState,
 		setTileState,
 		canAct = true,
-		depth = 0
+		depth = 0,
+		drinkMultiplier = defaultDrinkMultiplier
 	}: SpinnerProps = $props();
 
 	const stageKey = `spin_${depth}_stage`;
@@ -258,7 +266,15 @@
 					if (!canAct || stage !== 'spinning') return;
 					setStage('result');
 				}}
-			></div>
+			>
+				{#if spinnerImageSize}
+					<DrinkNumbers
+						slots={spinnerNumbers}
+						size={spinnerImageSize}
+						multiplier={drinkMultiplier}
+					/>
+				{/if}
+			</div>
 			<img
 				class="absolute left-1/2 z-1 w-[10%] translate-x-[-50%] object-contain"
 				style="top: {topOffset}%"
@@ -271,9 +287,15 @@
 	{#if visibleLayers.showResult}
 		<div class="absolute inset-0 z-30">
 			<Overlay
-				message={resolveText(options[chosen].name)}
+				message={resolveText(options[chosen].name, drinkMultiplier)}
 				AddedElement={options[chosen].element}
-				customElementProps={{ ...options[chosen].props, tileState, setTileState, canAct }}
+				customElementProps={{
+					...options[chosen].props,
+					tileState,
+					setTileState,
+					canAct,
+					drinkMultiplier
+				}}
 				bind:addedElementInstance
 			/>
 		</div>

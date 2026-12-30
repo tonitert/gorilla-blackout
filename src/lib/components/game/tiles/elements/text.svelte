@@ -4,9 +4,9 @@
 	interface TextProps extends ElementProps {
 		text: LocalizedText;
 	}
-	const { text }: TextProps = $props();
+	const { text, drinkMultiplier }: TextProps = $props();
 </script>
 
 <p class="m-5 text-center text-xl">
-	{resolveText(text)}
+	{resolveText(text, drinkMultiplier)}
 </p>

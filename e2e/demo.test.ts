@@ -11,6 +11,7 @@ type ExposedGameState = {
 	turnOwnerId?: string | null;
 	diceValue?: number | null;
 	tileState?: Record<string, unknown> | null;
+	drinkMultiplier?: number;
 };
 
 const unskippableTilePositions = new Set([32, 54, 55]);
@@ -464,6 +465,71 @@ test('switching language mid-game translates the open tile without losing game s
 	expect(state.players.map((player) => player.name)).toEqual(['Alpha', 'Beta']);
 });
 
+test('drink multiplier set before the game scales tile text and images', async ({ page }) => {
+	await page.goto('/?e2e=1&playTiles=1');
+	const slider = page.getByRole('slider', { name: 'Juomien määrän kerroin' });
+	await slider.fill('2');
+	await expect(page.getByTestId('drink-multiplier-value')).toHaveText('2×');
+	await page.getByLabel('Nimi').nth(0).fill('Alpha');
+	await page.getByLabel('Nimi').nth(1).fill('Beta');
+	await page.getByRole('button', { name: 'Aloita peli' }).click();
+	await expect(page.locator('.game')).toBeVisible();
+	expect((await getExposedState(page)).drinkMultiplier).toBe(2);
+
+	// Tile 40 is "drink 5".
+	await injectGameState(page, {
+		phase: 'tile',
+		activeTilePosition: 40,
+		activeTileTrigger: 'landing',
+		activeTileSessionId: 1
+	});
+	await expect(page.getByText('Juo 10 huikkaa!')).toBeVisible();
+	await expect(page.locator('.backdrop').getByTestId('drink-numbers')).toHaveText('10');
+
+	// The multiplier can also be changed while playing.
+	await page.getByRole('button', { name: 'Muokkaa pelaajia' }).first().click();
+	await slider.fill('0.5');
+	await expect(page.getByTestId('drink-multiplier-value')).toHaveText('0,5×');
+	await page.keyboard.press('Escape');
+	await expect(page.getByText('Juo 3 huikkaa!')).toBeVisible();
+	await expect(page.locator('.backdrop').getByTestId('drink-numbers')).toHaveText('3');
+});
+
+test('multiplier flies into the tile number and changes the amount', async ({ page }) => {
+	const openTile = async (position: number, sessionId: number) =>
+		injectGameState(page, {
+			phase: 'tile',
+			activeTilePosition: position,
+			activeTileTrigger: 'landing',
+			activeTileSessionId: sessionId
+		});
+	const badge = page.getByTestId('multiplier-badge');
+	const number = page.locator('.backdrop').getByTestId('drink-numbers');
+
+	await startSingleDeviceGame(page, '/?e2e=1&playTiles=1');
+
+	// Nothing to animate without a multiplier.
+	await openTile(40, 1);
+	await expect(number).toHaveText('5');
+	await expect(badge).toHaveCount(0);
+
+	await injectGameState(page, { phase: 'idle', activeTilePosition: null, drinkMultiplier: 2 });
+	await openTile(40, 2);
+	await expect(badge).toHaveText('2×');
+	await expect(number).toHaveText('5');
+	await expect(page.getByTestId('multiplier-explosion')).toBeAttached();
+	await expect(badge).toHaveCount(0);
+	await expect(number).toHaveText('10');
+	await expect(page.getByText('Juo 10 huikkaa!')).toBeVisible();
+
+	// With reduced motion the final amount is there right away.
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await injectGameState(page, { phase: 'idle', activeTilePosition: null });
+	await openTile(20, 3);
+	await expect(number).toHaveText('8', { timeout: 1_000 });
+	await expect(badge).toHaveCount(0);
+});
+
 test('starting a turn on a move-start tile opens that interaction for the current player', async ({
 	page
 }) => {
@@ -895,6 +961,53 @@ test.describe.serial('multiplayer and advanced flows', () => {
 		await expect(
 			hostPage.getByRole('button', { name: 'Aloita monen laitteen peli' })
 		).toBeVisible();
+
+		await hostContext.close();
+		await guestContext.close();
+	});
+
+	test('host sets the drink multiplier for everyone', async ({ browser }) => {
+		const hostContext = await browser.newContext();
+		const guestContext = await browser.newContext();
+		const host = await hostContext.newPage();
+		const guest = await guestContext.newPage();
+		const slider = (page: Page) => page.getByRole('slider', { name: 'Juomien määrän kerroin' });
+
+		await host.goto('/?e2e=1');
+		await guest.goto('/?e2e=1');
+		await host.getByRole('button', { name: 'Monen laitteen peli (Beta)' }).click();
+		await host.getByRole('button', { name: 'Hostaa peli' }).click();
+		const code = await createLobbyAndReadCode(host);
+		await guest.getByRole('button', { name: 'Monen laitteen peli (Beta)' }).click();
+		await guest.getByRole('button', { name: 'Liity peliin' }).click();
+		await joinLobbyWithCode(guest, code);
+
+		// Only the host can move the slider, and the guest sees the chosen value.
+		await expect(slider(guest)).toBeDisabled({ timeout: networkTimeoutMs });
+		await slider(host).fill('3');
+		await expect(slider(guest)).toHaveValue('3', { timeout: syncTimeoutMs });
+
+		await host.getByRole('button', { name: 'Aloita monen laitteen peli' }).click();
+		for (const page of [host, guest]) {
+			await expect(page.locator('.game')).toBeVisible({ timeout: syncTimeoutMs });
+			await expect
+				.poll(async () => (await getExposedState(page)).drinkMultiplier, { timeout: syncTimeoutMs })
+				.toBe(3);
+		}
+
+		await host.getByRole('button', { name: 'Muokkaa pelaajia' }).first().click();
+		await slider(host).fill('1.5');
+		await expect
+			.poll(async () => (await getExposedState(guest)).drinkMultiplier, { timeout: syncTimeoutMs })
+			.toBe(1.5);
+
+		// A turn played by the host keeps the multiplier.
+		await host.keyboard.press('Escape');
+		await host.getByRole('button', { name: 'Seuraava vuoro' }).last().click();
+		await expect
+			.poll(async () => (await getExposedState(guest)).turn, { timeout: syncTimeoutMs })
+			.toBe(1);
+		expect((await getExposedState(guest)).drinkMultiplier).toBe(1.5);
 
 		await hostContext.close();
 		await guestContext.close();
