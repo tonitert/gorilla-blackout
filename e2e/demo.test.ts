@@ -669,6 +669,108 @@ test('dice rollback tiles reset their interaction state for each new tile sessio
 	await expect(page.getByRole('button', { name: 'Pyöritetään..' })).toBeVisible();
 });
 
+async function placeForTurn(
+	page: Page,
+	positions: number[],
+	partial: Record<string, unknown> = {}
+) {
+	const { players } = await getExposedState(page);
+	await injectGameState(page, {
+		players: players.map((player, index) => ({ ...player, position: positions[index] })),
+		currentTurnPlayerId: players[0].id,
+		turnInProgress: false,
+		turnOwnerId: null,
+		phase: 'idle',
+		activeTilePosition: null,
+		activeTileTrigger: null,
+		diceValue: null,
+		tileState: null,
+		...partial
+	});
+	return players.map((player) => player.id);
+}
+
+async function expectTurn(pages: Page[], expected: Record<string, unknown>) {
+	for (const page of pages) {
+		await expect
+			.poll(
+				async () => {
+					const state = await getExposedState(page);
+					return {
+						positions: state.players.map((player) => player.position),
+						currentTurnPlayerId: state.currentTurnPlayerId,
+						phase: state.phase,
+						activeTilePosition: state.activeTilePosition
+					};
+				},
+				{ timeout: syncTimeoutMs }
+			)
+			.toEqual(expected);
+	}
+}
+
+const setDiceTileRolls = (page: Page, rolls: number[]) =>
+	injectGameState(page, { tileState: { dice_stage: 'waitingForRoll', dice_rolls: rolls } });
+
+test('the last tile only activates on the turn after the player reaches it', async ({ page }) => {
+	await startSingleDeviceGame(page, '/?e2e=1&playTiles=1');
+	const [alpha, beta] = await placeForTurn(page, [53, 0]);
+	const nextTurn = page.getByRole('button', { name: 'Seuraava vuoro' });
+	const roll = page.getByRole('button', { name: 'Heitä noppaa', exact: true });
+
+	// Tile 53 moves the player to the last tile and the turn ends there.
+	await nextTurn.click();
+	await expect(roll).toBeVisible();
+	await setDiceTileRolls(page, [2, 3]);
+	await roll.click();
+	await expectTurn([page], {
+		positions: [54, 0],
+		currentTurnPlayerId: beta,
+		phase: 'idle',
+		activeTilePosition: null
+	});
+	await expect(roll).toHaveCount(0);
+
+	// The other player's turn does not activate it either.
+	await nextTurn.click();
+	await expectTurn([page], {
+		positions: [54, 6],
+		currentTurnPlayerId: beta,
+		phase: 'tile',
+		activeTilePosition: 6
+	});
+	await page.getByRole('button', { name: 'Sulje', exact: true }).click();
+
+	await nextTurn.click();
+	await expectTurn([page], {
+		positions: [54, 6],
+		currentTurnPlayerId: alpha,
+		phase: 'tile',
+		activeTilePosition: 54
+	});
+	await setDiceTileRolls(page, [6]);
+	await roll.click();
+	await expectTurn([page], {
+		positions: [55, 6],
+		currentTurnPlayerId: alpha,
+		phase: 'tile',
+		activeTilePosition: 55
+	});
+	await expect(page.getByText('Voitit pelin!')).toBeVisible();
+});
+
+test('a normal roll that reaches the last tile ends the turn', async ({ page }) => {
+	await startSingleDeviceGame(page, '/?e2e=1&playTiles=1');
+	const [, beta] = await placeForTurn(page, [50, 0]);
+	await page.getByRole('button', { name: 'Seuraava vuoro' }).click();
+	await expectTurn([page], {
+		positions: [54, 0],
+		currentTurnPlayerId: beta,
+		phase: 'idle',
+		activeTilePosition: null
+	});
+});
+
 test.describe('3D dice', () => {
 	/** Samples how the dice are turned on every frame, from the first one shown until they land. */
 	async function recordDice(page: Page) {
@@ -772,6 +874,33 @@ test.describe('3D dice', () => {
 });
 
 test.describe.serial('multiplayer and advanced flows', () => {
+	test('multiplayer turn passes on when a player reaches the last tile', async ({ browser }) => {
+		const { hostContext, guestContext, hostPage, guestPage, hostPlayerId, guestPlayerId } =
+			await startMultiplayerGameInBrowser(browser, '/?e2e=1&playTiles=1');
+		const pages = [hostPage, guestPage];
+
+		await placeForTurn(hostPage, [53, 0], {
+			currentTurnPlayerId: hostPlayerId,
+			turnInProgress: true,
+			turnOwnerId: hostPlayerId,
+			phase: 'tile',
+			activeTilePosition: 53,
+			activeTileTrigger: 'landing',
+			activeTileSessionId: 5,
+			tileState: { dice_stage: 'waitingForRoll', dice_rolls: [2, 3] }
+		});
+		await hostPage.getByRole('button', { name: 'Heitä noppaa', exact: true }).click();
+		await expectTurn(pages, {
+			positions: [54, 0],
+			currentTurnPlayerId: guestPlayerId,
+			phase: 'idle',
+			activeTilePosition: null
+		});
+
+		await hostContext.close();
+		await guestContext.close();
+	});
+
 	test('multiplayer enforces unique character selection across sessions', async ({ browser }) => {
 		const hostContext = await browser.newContext();
 		const guestContext = await browser.newContext();

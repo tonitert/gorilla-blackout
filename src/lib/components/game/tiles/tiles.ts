@@ -27,6 +27,8 @@ export interface Tile<T extends object, Y extends object> {
 	moveStartProps?: Y;
 	customWait?: boolean;
 	unskippable?: boolean;
+	/** Landing here ends the turn. The tile opens when the player's next turn starts. */
+	activatesNextTurn?: boolean;
 }
 
 const tileTypes: { [key: string]: Tile<any, any> } = {
@@ -196,7 +198,9 @@ const tileTypes: { [key: string]: Tile<any, any> } = {
 		image: tileImages.noppaMaali,
 		message: () => m.tile_six_to_win(),
 		unskippable: true,
-		customElement: SixToPass
+		activatesNextTurn: true,
+		customElement: SixToPass,
+		moveStartElement: SixToPass
 	},
 	win: {
 		message: () => m.tile_win(),
