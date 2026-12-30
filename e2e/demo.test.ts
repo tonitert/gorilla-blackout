@@ -2027,6 +2027,10 @@ test.describe.serial('multiplayer and advanced flows', () => {
 		await expect(introStage).toBeVisible({ timeout: 12_000 });
 		await expect(introContainer).toBeVisible({ timeout: 12_000 });
 		await expect(introVideo).toBeVisible({ timeout: 12_000 });
+		// The wheel must not show before the video starts.
+		await expect(introVideo).not.toHaveAttribute('poster');
+		await expect(introContainer).toHaveCSS('background-image', 'none');
+		await expect(page.getByTestId('spinner-wheel')).toHaveCount(0);
 		await expect.poll(async () => await introVideo.evaluate((node) => node.muted)).toBe(false);
 		await expect.poll(async () => await introVideo.evaluate((node) => node.volume)).toBe(1);
 		await expect
@@ -2054,6 +2058,57 @@ test.describe.serial('multiplayer and advanced flows', () => {
 				videoContainsTopElement: true,
 				topElementContainsVideo: true
 			});
+	});
+
+	test('Raju wheel ticks and flicks the pointer while it spins past options', async ({ page }) => {
+		test.setTimeout(60_000);
+
+		await page.addInitScript(() => {
+			const target = window as Window & { __TICKS__?: number };
+			target.__TICKS__ = 0;
+			const start = AudioBufferSourceNode.prototype.start;
+			AudioBufferSourceNode.prototype.start = function (...args) {
+				target.__TICKS__!++;
+				return start.apply(this, args);
+			};
+		});
+		await startSingleDeviceGame(page, '/?e2e=1&playTiles=1');
+
+		const playerId = (await getExposedState(page)).players[0]?.id;
+		await injectGameState(page, {
+			currentTurnPlayerId: playerId,
+			turnInProgress: true,
+			turnOwnerId: playerId,
+			phase: 'tile',
+			activeTilePosition: 14,
+			activeTileTrigger: 'landing',
+			activeTileSessionId: 1,
+			tileState: { spin_0_stage: 'waitingForSpin', spin_0_result: 4.5 }
+		});
+
+		const pointer = page.getByTestId('spinner-pointer');
+		const getPointerAngle = () =>
+			pointer.evaluate((node) => Math.abs(parseFloat(getComputedStyle(node).rotate) || 0));
+		const getTicks = () =>
+			page.evaluate(() => (window as Window & { __TICKS__?: number }).__TICKS__!);
+
+		await expect(pointer).toBeVisible();
+		expect(await getPointerAngle()).toBe(0);
+		expect(await getTicks()).toBe(0);
+
+		await page.getByRole('button', { name: 'Pyöräytä pyörää', exact: true }).click();
+		await expect.poll(getPointerAngle, { intervals: [50] }).toBeGreaterThan(5);
+
+		await expect
+			.poll(async () => (await getExposedState(page)).tileState?.['spin_0_stage'], {
+				timeout: 25_000
+			})
+			.toBe('result');
+		await expect.poll(getPointerAngle).toBe(0);
+		// 6 full turns of 12 options plus 4 more; slow test machines may skip a few between frames.
+		const ticks = await getTicks();
+		expect(ticks).toBeGreaterThan(20);
+		expect(ticks).toBeLessThanOrEqual(77);
 	});
 
 	test('multiplayer dice rollback clears stale rolling state after moving onto a new tile', async ({

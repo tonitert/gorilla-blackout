@@ -41,6 +41,14 @@
 		type SpinnerStage
 	} from './advancedTileState';
 	import { playSpinnerIntroWithSound } from './spinnerVideo';
+	import {
+		advancePointer,
+		getWheelAngle,
+		hasPassedOption,
+		kickPointer,
+		restingPointer
+	} from './wheelPointer';
+	import { playWheelTick, unlockWheelSound } from './wheelSound';
 	import { resolveText } from '$lib/i18n/text';
 	import { defaultDrinkMultiplier } from '$lib/drinkMultiplier';
 	import DrinkNumbers from '../../drinkNumbers/DrinkNumbers.svelte';
@@ -68,16 +76,20 @@
 	const stageKey = `spin_${depth}_stage`;
 	const resultKey = `spin_${depth}_result`;
 
-	const waitBeforeAnimation = 2000;
+	// Lets the tile finish fading in, so the intro starts from a fully black screen.
+	const waitBeforeAnimation = 1200;
 	const introFallbackMs = 20000;
 	let stage = $state<SpinnerStage>('starting');
 	let video: HTMLVideoElement | null = $state(null);
+	let wheel: HTMLElement | null = $state(null);
+	let pointer = $state.raw(restingPointer);
 	let spinDegrees = $state(0);
 	let chosen = $state(0);
 	let selectedSpinFloat = $state<number | null>(null);
 	let addedElementInstance = $state<{ onActionButtonClick?: () => void } | undefined>(undefined);
 	let videoPlaybackFailed = $state(false);
 	const visibleLayers = $derived(getSpinnerLayerVisibility(stage, animation));
+	const isWheelTurned = $derived(stage === 'spinning' || stage === 'result');
 
 	const wheelOptions = options.length;
 
@@ -205,9 +217,45 @@
 		};
 	});
 
+	// Follows the wheel as it is drawn, so ticks match what is seen on every player's device.
+	$effect(() => {
+		if (!isWheelTurned || !wheel) return;
+
+		const turningWheel = wheel;
+		let previousAngle = getWheelAngle(turningWheel);
+		let previousTime = performance.now();
+		let frameId = requestAnimationFrame(follow);
+		unlockWheelSound();
+
+		function follow(time: number) {
+			const angle = getWheelAngle(turningWheel);
+			const elapsedSeconds = Math.max(0, time - previousTime) / 1000;
+
+			if (hasPassedOption(previousAngle, angle, wheelOptions)) {
+				pointer = kickPointer(pointer);
+				playWheelTick();
+			}
+			pointer = advancePointer(pointer, elapsedSeconds);
+			previousAngle = angle;
+			previousTime = time;
+
+			const isSettled =
+				stage === 'result' &&
+				pointer === restingPointer &&
+				turningWheel.getAnimations().length === 0;
+			if (!isSettled) frameId = requestAnimationFrame(follow);
+		}
+
+		return () => {
+			cancelAnimationFrame(frameId);
+			pointer = restingPointer;
+		};
+	});
+
 	export function onActionButtonClick() {
 		if (!canAct) return;
 		if (stage === 'waitingForSpin') {
+			unlockWheelSound();
 			setStage('spinning');
 		}
 		addedElementInstance?.onActionButtonClick?.();
@@ -216,21 +264,17 @@
 
 {#if animation}
 	<link rel="preload" as="video" href={animationUrl} type="video/mp4" />
+	<link rel="preload" as="image" href={spinnerImage} />
 {/if}
 
 <div class="absolute inset-0 isolate bg-black" data-testid="spinner-stage">
 	{#if visibleLayers.showIntro}
-		<div
-			class="absolute inset-0 z-20 bg-black bg-contain bg-center bg-no-repeat"
-			style="background-image: url({spinnerImage});"
-			data-testid="spinner-intro"
-		>
+		<div class="absolute inset-0 z-20 bg-black" data-testid="spinner-intro">
 			<!-- svelte-ignore a11y_media_has_caption -->
 			<video
 				playsInline
 				preload="auto"
 				controls={false}
-				poster={spinnerImage}
 				bind:this={video}
 				class="absolute inset-0 h-full w-full bg-black object-contain"
 				data-testid="spinner-intro-video"
@@ -257,8 +301,8 @@
 	{#if visibleLayers.showWheel}
 		<div class="absolute inset-0 z-10 overflow-hidden" data-testid="spinner-wheel">
 			<div
-				style="transition-duration: {animationDuration}ms; background-image: url({spinnerImage}); transform: rotate(-{stage ===
-					'spinning' || stage === 'result'
+				bind:this={wheel}
+				style="transition-duration: {animationDuration}ms; background-image: url({spinnerImage}); transform: rotate(-{isWheelTurned
 					? spinDegrees
 					: 0}deg);"
 				class="aspect-square h-full w-full bg-contain transition-transform ease-[cubic-bezier(.25,-.01,.07,1)]"
@@ -276,8 +320,9 @@
 				{/if}
 			</div>
 			<img
-				class="absolute left-1/2 z-1 w-[10%] translate-x-[-50%] object-contain"
-				style="top: {topOffset}%"
+				class="absolute left-1/2 z-1 w-[10%] origin-[50%_37%] translate-x-[-50%] object-contain"
+				style="top: {topOffset}%; rotate: {pointer.angle}deg;"
+				data-testid="spinner-pointer"
 				src={RajuOsoitin}
 				alt={m.wheel_pointer_alt()}
 			/>
