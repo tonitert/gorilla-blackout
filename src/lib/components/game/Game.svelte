@@ -585,9 +585,7 @@
 							: $multiplayerStore.mode === 'multi' && $serverDiceRollStore !== null
 								? [$serverDiceRollStore]
 								: undefined}
-						timeBetweenChanges={useDeterministicE2EDice ? 30 : 70}
-						changesBeforeSettle={useDeterministicE2EDice ? 3 : 9}
-						finalWaitTime={useDeterministicE2EDice ? 250 : 2000}
+						rollDuration={useDeterministicE2EDice ? 90 : undefined}
 					/>
 				{/if}
 			{/if}

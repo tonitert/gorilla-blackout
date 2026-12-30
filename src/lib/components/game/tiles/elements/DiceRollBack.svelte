@@ -84,6 +84,6 @@
 			syncDiceState('resolved', resolvedRolls);
 			movePlayer(-resolvedRolls[0] * multiplier, currentPlayerIndex);
 		}}
-		changesBeforeSettle={30}
+		rollDuration={2100}
 	/>
 {/if}

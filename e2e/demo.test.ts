@@ -32,11 +32,12 @@ async function getExposedRoll(page: Page): Promise<number | null | undefined> {
 	});
 }
 
-async function getVisibleDieNumber(page: Page): Promise<number | null> {
-	const alt = await page.locator('img.dice').first().getAttribute('alt');
-	if (!alt) return null;
-	const match = alt.match(/(\d+)/);
-	return match ? Number(match[1]) : null;
+async function expectDiceToLandOn(page: Page, values: number[]) {
+	const dice = page.locator('.dice[data-settled="true"]');
+	await expect(dice).toHaveCount(values.length, { timeout: syncTimeoutMs });
+	for (const [index, value] of values.entries()) {
+		await expect(dice.nth(index)).toHaveAccessibleName(`Noppa, silmäluku ${value}`);
+	}
 }
 
 function getExpectedLandingPosition(startPosition: number, roll: number): number {
@@ -602,6 +603,108 @@ test('dice rollback tiles reset their interaction state for each new tile sessio
 	await expect(page.getByRole('button', { name: 'Pyöritetään..' })).toBeVisible();
 });
 
+test.describe('3D dice', () => {
+	/** Samples how the dice are turned on every frame, from the first one shown until they land. */
+	async function recordDice(page: Page) {
+		await page.evaluate(() => {
+			const target = window as Window & { __DICE__?: { facing: number; settled: boolean }[][] };
+			const frames: { facing: number; settled: boolean }[][] = (target.__DICE__ = []);
+			const sample = () => {
+				const dice = [...document.querySelectorAll<HTMLElement>('.dice')];
+				if (dice.length > 0) {
+					frames.push(
+						dice.map((die) => {
+							const { transform } = getComputedStyle(die.querySelector('.cube')!);
+							const { m13, m23, m33 } = new DOMMatrix(transform);
+							return {
+								// 1 when one side faces the viewer exactly, less when the die is tilted.
+								facing: Math.max(Math.abs(m13), Math.abs(m23), Math.abs(m33)),
+								settled: die.dataset.settled === 'true'
+							};
+						})
+					);
+				}
+				requestAnimationFrame(sample);
+			};
+			sample();
+		});
+	}
+
+	async function expectThrowFromTopViewToTopView(page: Page, count: number) {
+		const frames = await page.evaluate(
+			() =>
+				(window as Window & { __DICE__?: { facing: number; settled: boolean }[][] }).__DICE__ ?? []
+		);
+		for (let die = 0; die < count; die++) {
+			const samples = frames.map((frame) => frame[die]);
+			expect(samples[0].facing).toBeCloseTo(1, 3);
+			expect(Math.min(...samples.map(({ facing }) => facing))).toBeLessThan(0.85);
+			const settledSamples = samples.filter(({ settled }) => settled);
+			expect(settledSamples.length).toBeGreaterThan(0);
+			for (const { facing } of settledSamples) expect(facing).toBeCloseTo(1, 3);
+		}
+	}
+
+	test('a turn throws one die and moves the player by the number shown', async ({ page }) => {
+		await startSingleDeviceGame(page, '/?e2e=1&playTiles=1&randomDice=1');
+		await recordDice(page);
+		await page.evaluate(() => {
+			(window as Window & { __GB_NEXT__?: () => void }).__GB_NEXT__?.();
+		});
+
+		const die = page.locator('.dice[data-settled="true"]');
+		await expect(die).toHaveCount(1);
+		const roll = Number((await die.getAttribute('aria-label'))?.match(/\d/)?.[0]);
+		await expectThrowFromTopViewToTopView(page, 1);
+		await expect
+			.poll(async () => (await getExposedState(page)).players[0].position)
+			.toBe(getExpectedLandingPosition(0, roll));
+	});
+
+	async function rollTwoDice(page: Page, rolls: number[]) {
+		await startSingleDeviceGame(page, '/?e2e=1&playTiles=1');
+		const { players } = await getExposedState(page);
+		await injectGameState(page, {
+			players: players.map((player, index) => (index === 0 ? { ...player, position: 53 } : player)),
+			currentTurnPlayerId: players[0].id,
+			turnInProgress: true,
+			turnOwnerId: players[0].id,
+			phase: 'tile',
+			activeTilePosition: 53,
+			activeTileTrigger: 'landing',
+			activeTileSessionId: 1,
+			diceValue: null,
+			tileState: { dice_stage: 'waitingForRoll', dice_rolls: rolls }
+		});
+		await expect(page.getByRole('button', { name: 'Heitä noppaa', exact: true })).toBeVisible();
+		await recordDice(page);
+		await page.evaluate(() => {
+			(window as Window & { __GB_TILE_ACTION__?: () => void }).__GB_TILE_ACTION__?.();
+		});
+	}
+
+	test('the two-dice tile throws both dice', async ({ page }) => {
+		await rollTwoDice(page, [2, 5]);
+		await expectDiceToLandOn(page, [2, 5]);
+		await expectThrowFromTopViewToTopView(page, 2);
+	});
+
+	test('shows the result without tumbling when the device asks for reduced motion', async ({
+		page
+	}) => {
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await rollTwoDice(page, [2, 5]);
+		await expectDiceToLandOn(page, [2, 5]);
+		const animations = await page.evaluate(
+			() =>
+				document
+					.getAnimations()
+					.filter(({ effect }) => (effect as KeyframeEffect).target?.closest('.dice')).length
+		);
+		expect(animations).toBe(0);
+	});
+});
+
 test.describe.serial('multiplayer and advanced flows', () => {
 	test('multiplayer enforces unique character selection across sessions', async ({ browser }) => {
 		const hostContext = await browser.newContext();
@@ -842,30 +945,10 @@ test.describe.serial('multiplayer and advanced flows', () => {
 			.not.toBeNull();
 
 		const hostRoll = await getExposedRoll(hostPage);
-		await hostPage.waitForTimeout(900);
-		expect(await getVisibleDieNumber(hostPage)).toBe(hostRoll);
-
-		await expect
-			.poll(
-				async () => {
-					const hostDie = await getVisibleDieNumber(hostPage);
-					const roll = await getExposedRoll(hostPage);
-					return hostDie !== null && roll !== null && hostDie === roll;
-				},
-				{ timeout: syncTimeoutMs }
-			)
-			.toBe(true);
-
-		await expect
-			.poll(
-				async () => {
-					const guestDie = await getVisibleDieNumber(guestPage);
-					const roll = await getExposedRoll(guestPage);
-					return guestDie !== null && roll !== null && guestDie === roll;
-				},
-				{ timeout: syncTimeoutMs }
-			)
-			.toBe(true);
+		expect(hostRoll).not.toBeNull();
+		await Promise.all(
+			[hostPage, guestPage].map((page) => expectDiceToLandOn(page, [hostRoll as number]))
+		);
 
 		await hostContext.close();
 		await guestContext.close();

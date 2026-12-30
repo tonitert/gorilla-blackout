@@ -114,6 +114,8 @@
 
 	"dice_roll": "Heitä noppaa",
 	"dice_rolling": "Pyöritetään..",
+	"dice_rolling_alt": "Noppa pyörii",
+	"dice_result_alt": "Noppa, silmäluku {number}",
 
 	"wheel_spin": "Pyöräytä pyörää",
 	"wheel_wait": "Odota..",

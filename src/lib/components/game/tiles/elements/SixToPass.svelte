@@ -83,6 +83,6 @@
 				movePlayer(-1, currentPlayerIndex, false);
 			}
 		}}
-		changesBeforeSettle={30}
+		rollDuration={2100}
 	/>
 {/if}
