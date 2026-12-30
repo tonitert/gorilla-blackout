@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { selectActiveTileView } from '../../components/game/tiles/tileVariant';
+import { opensTile, selectActiveTileView } from '../../components/game/tiles/tileVariant';
 
 describe('getActiveTileView', () => {
 	it('returns the landing variant by default', () => {
@@ -60,5 +60,20 @@ describe('getActiveTileView', () => {
 
 		assert.equal(tile?.message, 'Nopanheitto takaisin!');
 		assert.ok(tile?.element);
+	});
+});
+
+describe('opensTile', () => {
+	it('opens a normal tile on landing', () => {
+		assert.equal(opensTile({}, 'landing'), true);
+	});
+
+	it('keeps a next-turn tile closed on landing and opens it when the next turn starts', () => {
+		assert.equal(opensTile({ activatesNextTurn: true }, 'landing'), false);
+		assert.equal(opensTile({ activatesNextTurn: true }, 'moveStart'), true);
+	});
+
+	it('opens nothing outside the board', () => {
+		assert.equal(opensTile(undefined, 'landing'), false);
 	});
 });

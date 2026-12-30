@@ -29,7 +29,7 @@
 	} from '$lib/multiplayer/client';
 	import { canLocalMultiplayerPlayerAct } from '$lib/multiplayer/connection';
 	import { getActiveTileView } from './tiles/activeTile';
-	import type { ActiveTileTrigger } from './tiles/tileVariant';
+	import { opensTile, type ActiveTileTrigger } from './tiles/tileVariant';
 	import { m } from '$lib/paraglide/messages';
 	import { withPlayers } from '$lib/playerList';
 	import { onDestroy, untrack } from 'svelte';
@@ -289,7 +289,7 @@
 		position: number,
 		trigger: ActiveTileTrigger
 	): GameState {
-		if (tiles.hasOwnProperty(position)) {
+		if (opensTile(tiles[position], trigger)) {
 			return {
 				...state,
 				activeTilePosition: position,

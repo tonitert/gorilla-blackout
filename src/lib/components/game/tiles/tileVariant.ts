@@ -27,6 +27,15 @@ export interface ActiveTileView {
 	props?: Record<string, unknown>;
 }
 
+/** Whether a tile opens right away, or stays closed until the player's next turn starts. */
+export function opensTile(
+	tile: { activatesNextTurn?: boolean } | undefined,
+	trigger: ActiveTileTrigger
+): boolean {
+	if (!tile) return false;
+	return trigger === 'moveStart' || !tile.activatesNextTurn;
+}
+
 export function selectActiveTileView(
 	tile: TileVariantSource,
 	trigger: ActiveTileTrigger | null
