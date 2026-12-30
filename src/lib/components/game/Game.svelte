@@ -32,6 +32,17 @@
 	import type { ActiveTileTrigger } from './tiles/tileVariant';
 	import { m } from '$lib/paraglide/messages';
 	import { withPlayers } from '$lib/playerList';
+	import { onDestroy, untrack } from 'svelte';
+	import { getSettings } from '$lib/settings/settings.svelte';
+	import {
+		boardBorder,
+		buildSlide,
+		buildZoomedMove,
+		getTileOrigin,
+		slideMs,
+		type Point,
+		type TokenMove
+	} from './boardMovement';
 
 	const colors = ['#3559e8', '#d8de23', '#12e627', '#db1229'];
 	const urlSearchParams =
@@ -40,13 +51,11 @@
 	const useDeterministicE2EDice =
 		typeof window !== 'undefined' && e2eMode && urlSearchParams?.get('randomDice') !== '1';
 	const autoResolveTilesInE2EMode = e2eMode && urlSearchParams?.get('playTiles') !== '1';
+	// The zoom delays tiles, so e2e tests only use it when they ask for it.
+	const allowBoardZoom = !e2eMode || urlSearchParams?.get('boardZoom') === '1';
 	const isUsingKeyboard = new IsUsingKeyboard();
 	const shouldShowTooltip = $derived(isUsingKeyboard.current);
 
-	const leftBorderSize = 2;
-	const topBorderSize = 2;
-	const xTileSize = 12;
-	const yTileSize = 12;
 	const imagePlayerSize = 9;
 	const playerSize = 4;
 	const minDistance = 2;
@@ -54,7 +63,7 @@
 	const xRandomPlacement = 6;
 	const yRandomPlacement = 6;
 
-	type Token = { position: number; coordinates: [number, number]; colorIndex: number };
+	type Token = { position: number; coordinates: Point; colorIndex: number };
 	// Tokens are tracked by player id, not list index, so editing the player list (removing,
 	// adding or reordering players) does not move or recolor the remaining players' tokens.
 	const tokenCache = new Map<string, Token>();
@@ -68,7 +77,7 @@
 			if (cached && cached.position === player.position) continue;
 			tokenCache.set(player.id, {
 				position: player.position,
-				coordinates: calculatePosition(player.position, player.id),
+				coordinates: placeInTile(player.position, player.id),
 				colorIndex: cached?.colorIndex ?? nextFreeColorIndex()
 			});
 		}
@@ -82,6 +91,97 @@
 	const activeOverlayButtonText = $derived(
 		overlayButtonSessionId === $gameState.activeTileSessionId ? overlayButtonText : null
 	);
+
+	let cameraElement: HTMLElement;
+	const tokenElements: Record<string, HTMLElement | null> = {};
+	let shownTokens = new Map<string, Token>();
+	let moveAnimations: Animation[] = [];
+	let moveTimers: ReturnType<typeof setTimeout>[] = [];
+	let zoomedPlayerId: string | null = $state(null);
+	// While the camera follows a player, the tile they landed on waits and the game takes no input.
+	let isFollowingMove = $state(false);
+	// A tile is only shown once its session is revealed, so that it never flashes before a zoom.
+	let revealedTileSessionId: number | null = $state(null);
+	const isTileRevealed = $derived(revealedTileSessionId === $gameState.activeTileSessionId);
+
+	// Moves are detected from the game state instead of being started by the code that changes it,
+	// so they look the same whether the move was made here or on another player's device.
+	$effect(() => {
+		const { players, activeTilePosition, activeTileSessionId } = $gameState;
+		const currentTokens = $tokens;
+		untrack(() => {
+			const moves = players.flatMap((player) => {
+				const from = shownTokens.get(player.id);
+				const to = currentTokens.get(player.id);
+				if (!from || !to || from.position === to.position) return [];
+				const move: TokenMove = {
+					fromPosition: from.position,
+					toPosition: to.position,
+					from: from.coordinates,
+					to: to.coordinates,
+					size: getTokenSize(player)
+				};
+				return [{ playerId: player.id, move }];
+			});
+			shownTokens = currentTokens;
+
+			if (moves.length > 0) {
+				stopMoveAnimations();
+				// A tile that stays open during the move covers the board, so there is nothing to follow.
+				const isTileOpen = activeTilePosition !== null && isTileRevealed;
+				// Several players only move at once when catching up after a reconnect.
+				if (moves.length === 1 && allowBoardZoom && getSettings().boardZoom && !isTileOpen) {
+					followMove(moves[0].playerId, moves[0].move);
+				} else {
+					for (const { playerId, move } of moves) {
+						animate(tokenElements[playerId], buildSlide(move), slideMs, 'ease-in-out');
+					}
+				}
+			}
+
+			if (!isFollowingMove) revealedTileSessionId = activeTileSessionId;
+		});
+	});
+
+	function animate(
+		element: HTMLElement | null | undefined,
+		keyframes: Keyframe[],
+		duration: number,
+		easing = 'linear'
+	) {
+		if (element) moveAnimations.push(element.animate(keyframes, { duration, easing }));
+	}
+
+	function followMove(playerId: string, move: TokenMove) {
+		const { camera, token, totalMs, zoomOutAt } = buildZoomedMove(move);
+		animate(cameraElement, camera, totalMs);
+		animate(tokenElements[playerId], token, totalMs);
+		zoomedPlayerId = playerId;
+		isFollowingMove = true;
+		// Timers rather than animation events: those are paused while the tab is in the background.
+		moveTimers = [
+			setTimeout(() => {
+				isFollowingMove = false;
+				revealedTileSessionId = $gameState.activeTileSessionId;
+			}, zoomOutAt),
+			setTimeout(() => (zoomedPlayerId = null), totalMs)
+		];
+	}
+
+	function stopMoveAnimations() {
+		moveAnimations.forEach((animation) => animation.cancel());
+		moveAnimations = [];
+		moveTimers.forEach(clearTimeout);
+		moveTimers = [];
+		zoomedPlayerId = null;
+		isFollowingMove = false;
+	}
+
+	onDestroy(stopMoveAnimations);
+
+	function getTokenSize(player: Player): number {
+		return player.image === 'default' ? playerSize : imagePlayerSize;
+	}
 
 	let initializedTurnPlayer = $state(false);
 
@@ -109,9 +209,9 @@
 		return index;
 	}
 
-	function calculateRandom(x: number, y: number, playerId: string): [number, number] {
-		let boardX = x * xTileSize;
-		let boardY = y * yTileSize;
+	/** Picks a random spot within the tile that does not cover another player's token. */
+	function placeInTile(position: number, playerId: string): Point {
+		const [boardX, boardY] = getTileOrigin(position);
 		const maxAttempts = 25;
 		for (let attempt = 0; attempt < maxAttempts; attempt++) {
 			let candidateX = boardX + xRandomPlacement * Math.random();
@@ -127,24 +227,6 @@
 			}
 		}
 		return [boardX + xRandomPlacement * Math.random(), boardY + yRandomPlacement * Math.random()];
-	}
-
-	function calculatePosition(pos: number, playerId: string): [number, number] {
-		const y =
-			Math.min(7, pos) -
-			(pos > 14 ? Math.min(21, pos) - 14 : 0) +
-			(pos > 27 ? Math.min(33, pos) - 27 : 0) -
-			(pos > 38 ? Math.min(43, pos) - 38 : 0) +
-			(pos > 47 ? Math.min(51, pos) - 47 : 0) -
-			(pos > 54 ? 3 : 0);
-		const x =
-			(pos > 7 ? Math.min(14, pos) - 7 : 0) -
-			(pos > 21 ? Math.min(27, pos) - 21 : 0) +
-			(pos > 33 ? Math.min(38, pos) - 33 : 0) -
-			(pos > 43 ? Math.min(47, pos) - 43 : 0) +
-			(pos > 51 ? Math.min(54, pos) - 51 : 0) -
-			(pos > 54 ? 2 : 0);
-		return calculateRandom(x, y, playerId);
 	}
 
 	function hasPlayerWon(index: number): boolean {
@@ -375,6 +457,14 @@
 		};
 	}
 
+	/** Whether a key was pressed in a dialog or on the settings button, where space has its own use. */
+	function isMenuKeyEvent(event: KeyboardEvent): boolean {
+		return (
+			event.target instanceof Element &&
+			event.target.closest('[role="dialog"], [data-testid="settings-button"]') !== null
+		);
+	}
+
 	function endTurn() {
 		overlayButtonText = null;
 		overlayButtonSessionId = null;
@@ -404,7 +494,7 @@
 	});
 
 	function handleNextTurnButtonClick() {
-		if (!canLocalPlayerAct) return;
+		if (!canLocalPlayerAct || isFollowingMove) return;
 		if (allPlayersWon()) {
 			clearGameState();
 		} else if (currentTile !== null) {
@@ -438,39 +528,48 @@
 <section style="height: 100vh; height: 100svh;" class="flex w-full flex-col items-start pb-2">
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
-		class="game relative m-auto aspect-square max-h-[100vw] max-w-[100vw] grow-1 cursor-pointer bg-contain bg-no-repeat"
-		style="background-image: url({board});"
+		class="game relative m-auto aspect-square max-h-[100vw] max-w-[100vw] grow-1 cursor-pointer"
+		class:overflow-hidden={zoomedPlayerId !== null}
 		onclick={handleNextTurnButtonClick}
 		role="button"
 		tabindex="-1"
 	>
-		{#each $gameState.players as player, i (player.id)}
-			{@const token = $tokens.get(player.id)}
-			<div
-				data-testid="player-token"
-				data-player-id={player.id}
-				style="
-				left: {leftBorderSize + (token?.coordinates[0] ?? 0)}%;
-				bottom: {topBorderSize + (token?.coordinates[1] ?? 0)}%;
-				height: {player.image === 'default' ? playerSize : imagePlayerSize}%;
+		<div
+			bind:this={cameraElement}
+			data-testid="board-camera"
+			class="absolute inset-0 isolate origin-top-left bg-contain bg-no-repeat"
+			style="background-image: url({board});"
+		>
+			{#each $gameState.players as player, i (player.id)}
+				{@const token = $tokens.get(player.id)}
+				<div
+					bind:this={tokenElements[player.id]}
+					data-testid="player-token"
+					data-player-id={player.id}
+					style="
+				left: {boardBorder + (token?.coordinates[0] ?? 0)}%;
+				bottom: {boardBorder + (token?.coordinates[1] ?? 0)}%;
+				height: {getTokenSize(player)}%;
 				aspect-ratio: 1/1;
 				"
-				class="transition-[bottom, left] absolute flex aspect-square items-center justify-center duration-500 ease-in-out"
-			>
-				{#if player.image === 'default'}
-					<div
-						class="aspect-square h-full w-full rounded-xl border-2 border-solid border-black"
-						style="background-color: {colors[(token?.colorIndex ?? i) % colors.length]}"
-					></div>
-				{:else}
-					<img
-						src={playerImages[player.image]}
-						alt={m.game_player_alt({ number: i + 1 })}
-						class="absolute aspect-square drop-shadow-2xl"
-					/>
-				{/if}
-			</div>
-		{/each}
+					class="absolute flex aspect-square items-center justify-center"
+					class:z-10={zoomedPlayerId === player.id}
+				>
+					{#if player.image === 'default'}
+						<div
+							class="aspect-square h-full w-full rounded-xl border-2 border-solid border-black"
+							style="background-color: {colors[(token?.colorIndex ?? i) % colors.length]}"
+						></div>
+					{:else}
+						<img
+							src={playerImages[player.image]}
+							alt={m.game_player_alt({ number: i + 1 })}
+							class="absolute aspect-square drop-shadow-2xl"
+						/>
+					{/if}
+				</div>
+			{/each}
+		</div>
 		<div class="absolute flex h-full w-full flex-col items-center justify-center">
 			{#if $gameState.phase === 'rolling'}
 				{#if $multiplayerStore.mode === 'multi' && !useDeterministicE2EDice && $serverDiceRollStore === null}
@@ -489,7 +588,7 @@
 					/>
 				{/if}
 			{/if}
-			{#if currentTile !== null}
+			{#if currentTile !== null && isTileRevealed}
 				{#key $gameState.activeTileSessionId}
 					<div
 						in:fade={{ duration: 1200 }}
@@ -539,7 +638,7 @@
 				size="lg"
 				class="m-auto grow-0"
 				variant="outline"
-				disabled={$gameState.phase === 'rolling' || !canLocalPlayerAct}
+				disabled={$gameState.phase === 'rolling' || isFollowingMove || !canLocalPlayerAct}
 				onclick={handleNextTurnButtonClick}
 			>
 				{currentTile !== null
@@ -592,6 +691,7 @@
 
 <svelte:window
 	on:keydown={(e) => {
+		if (isMenuKeyEvent(e)) return;
 		if (e.key === ' ' && $gameState.phase !== 'rolling' && canLocalPlayerAct) {
 			handleNextTurnButtonClick();
 		}

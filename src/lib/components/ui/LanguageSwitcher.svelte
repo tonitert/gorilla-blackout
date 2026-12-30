@@ -9,7 +9,7 @@
 	role="group"
 	aria-label={m.language_label()}
 	data-testid="language-switcher"
-	class="fixed top-2 right-2 z-50 flex gap-1 rounded-md bg-black/60 p-1"
+	class="flex gap-1"
 >
 	{#each locales as locale (locale)}
 		<Button
